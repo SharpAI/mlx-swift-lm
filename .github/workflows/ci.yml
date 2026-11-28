@@ -241,6 +241,9 @@ jobs:
 
       - name: "[swiftlm] Run Speculative Decoding Tests"
         if: ${{ !cancelled() }}
+        env:
+          # Make a Swift runtime trap print a symbolicated backtrace to stderr (the script sends stderr to its server log).
+          SWIFT_BACKTRACE: "enable=yes,interactive=no,color=no,output-to=stderr"
         run: |
           cd SwiftLM
           bash tests/test-speculative-eval.sh
