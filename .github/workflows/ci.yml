@@ -241,12 +241,14 @@ jobs:
 
       - name: "[swiftlm] Run Speculative Decoding Tests"
         if: ${{ !cancelled() }}
-        env:
-          # Make a Swift runtime trap print a symbolicated backtrace to stderr (the script sends stderr to its server log).
-          SWIFT_BACKTRACE: "enable=yes,interactive=no,color=no,output-to=stderr"
         run: |
           cd SwiftLM
-          bash tests/test-speculative-eval.sh
+          # The Swift runtime backtracer refuses privileged executables here, so run the server under lldb:
+          # on a trap, lldb stops, prints every thread's backtrace into the server log, and exits.
+          WRAP="$RUNNER_TEMP/lldb-swiftlm.sh"
+          printf '%s\n' '#!/bin/bash' "exec lldb --batch -o run -o 'thread backtrace all' -- \"$PWD/.build/release/SwiftLM\" \"\$@\"" > "$WRAP"
+          chmod +x "$WRAP"
+          bash tests/test-speculative-eval.sh "$WRAP"
 
       - name: "[swiftlm] Dump speculative server log on failure"
         if: ${{ failure() }}
