@@ -32,14 +32,14 @@ struct SharpAIVLMOverlaysTests {
 
     /// `model_type`s from `Libraries/MLXVLM/SharpAI` whose creator always throws or returns a model that cannot run
     /// (docs/research/sl51-vlm-scout-2026-11-01.md). Registering one would make `contains` true while every load
-    /// fails, so they must stay out.
+    /// fails, so they must stay out. `diffusion_gemma` was on this list until upstream #352 registered a working
+    /// DiffusionGemma creator (its suite passes), so it is no longer blocked.
     static let blockedKeys: [String] = [
         "NemotronH_Nano_VL_V2",
         "alpamayo2_super",
         "cohere_compass",
         "cosmos3_edge",
         "deepseek_vl_v2",
-        "diffusion_gemma",
         "dots3_note",
         "exaone4_5",
         "funaudiochat",

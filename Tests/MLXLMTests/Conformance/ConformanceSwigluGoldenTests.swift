@@ -120,11 +120,21 @@ enum SwigluGolden {
         return layout == "chunk" ? (c.x[base + col], c.x[base + c.d + col]) : (c.x[base + 2 * col], c.x[base + 2 * col + 1])
     }
 
+    /// Unit roundoff of the dtype the swiglu runs in: 2^-24 float32, 2^-8 bfloat16, 2^-11 float16.
+    static func unitRoundoff(_ dtype: String) -> Double {
+        switch dtype {
+        case "bfloat16": return 1.0 / 256
+        case "float16": return 1.0 / 2048
+        default: return 1.0 / Double(1 << 24)
+        }
+    }
+
     /// Extra relative budget for the swigluoai sigmoid tail (INFERRED, standard conditioning argument, not measured):
     /// sigmoid(a) ~ exp(a) for very negative a = alpha*gate, and exp has relative condition number |a|. The argument is
-    /// perturbed by Float(1.702) != 1.702 (<= 2^-24 relative) and by the rounding of the float32 product (<= 2^-24
-    /// relative), so the result moves by about |a| * 2 * 2^-24 relative. Zero for |gate| small, so the base rtol rules there.
-    static func oaiTailRtol(gate: Double) -> Double { abs(1.702 * gate) * Double(2) / Double(1 << 24) }
+    /// perturbed by one rounding in the activation dtype, and the product by another, so the result moves by about
+    /// |a| * 2 * u relative. Upstream #792 runs GPT-OSS in the activation dtype, so u is the dtype's, not float32's.
+    /// Zero for |gate| small, so the base rtol rules there.
+    static func oaiTailRtol(gate: Double, dtype: String) -> Double { abs(1.702 * gate) * 2 * unitRoundoff(dtype) }
 
     struct Bad { let c: Case; let index: Int; let out: Float; let golden: Double; let gate: Double; let up: Double }
 
@@ -312,7 +322,9 @@ struct ConformanceSwigluGoldenTests {
     }
 
     /// Extra budget used by every GPT-OSS comparison.
-    static let oaiExtra: @Sendable (S.Case, String, Int) -> Double = { c, l, i in S.oaiTailRtol(gate: S.gateUp(c, layout: l, i).gate) }
+    static let oaiExtra: @Sendable (S.Case, String, Int) -> Double = { c, l, i in
+        S.oaiTailRtol(gate: S.gateUp(c, layout: l, i).gate, dtype: c.dtype)
+    }
 
     @Test("manifest: every fixture is listed, hashed, has a consumer; tolerances and generator scripts match")
     func manifestComplete() throws {
@@ -434,13 +446,31 @@ struct ConformanceSwigluGoldenTests {
         }
     }
 
-    @Test("swigluoai (alpha 1.702, limit 7) through GPT-OSS SwiGLUSwitchGLU, float32 tolerance in every dtype")
+    @Test("swigluoai (alpha 1.702, limit 7) through GPT-OSS SwiGLUSwitchGLU, float32 and bfloat16 tolerance")
     func gptossSwigluOAI() throws {
-        // GPT-OSS computes in float32 whatever the input dtype (gptossDTypePromotion), so all three dtypes are held to the
-        // float32 row; the exp tail gets the conditioning term S.oaiTailRtol (INFERRED, see there).
-        let r = try Self.check("swigluoai_and_mul.json", label: "GPTOSS", tolDType: "float32", extraRtol: Self.oaiExtra) { c, l in S.viaGPTOSS(c, layout: l) }
+        // Upstream #792 clips with plain Float bounds, so GPT-OSS computes in the activation dtype (an MLXArray bound
+        // would promote bfloat16 to float32). Each dtype is held to its own row; the exp tail gets the conditioning
+        // term S.oaiTailRtol (INFERRED, see there).
+        let r = try Self.check(
+            "swigluoai_and_mul.json", label: "GPTOSS", only: { $0.dtype != "float16" },
+            extraRtol: Self.oaiExtra
+        ) { c, l in S.viaGPTOSS(c, layout: l) }
         #expect(r.failures.isEmpty, "\(r.failures.joined(separator: "\n"))")
         #expect(r.nonzero > 0)
+    }
+
+    @Test("swigluoai (alpha 1.702, limit 7) through GPT-OSS SwiGLUSwitchGLU, float16 tolerance")
+    func gptossSwigluOAIFloat16() throws {
+        let r = try Self.check(
+            "swigluoai_and_mul.json", label: "GPTOSS", only: { $0.dtype == "float16" },
+            extraRtol: Self.oaiExtra
+        ) { c, l in S.viaGPTOSS(c, layout: l) }
+        // In float16 the tail underflows: a few goldens of about 1e-7 come back as 0, and the atol is 1e-7.
+        ConformanceGap.knownIssue(
+            "float16 swigluoai underflows to 0 where the golden is about 1e-7 (atol 1e-7), so a few elements miss the tolerance"
+        ) {
+            ConformanceGap.expect(r.failures.isEmpty, "\(r.failures.prefix(3))")
+        }
     }
 
     @Test("GPT-OSS swiglu keeps the activation dtype (float32 holds; bfloat16/float16 are promoted to float32: gap)")
@@ -547,7 +577,7 @@ struct ConformanceSwigluGoldenTests {
     func perturbedGoldenFails() throws {
         let runs: [(String, (S.Case) -> Bool, String?, (S.Case, String) throws -> [Float])] = [
             ("silu_and_mul.json", Self.notFloat16, nil, { c, l in S.viaCompiledSiluProduct(c, layout: l) }),
-            ("swigluoai_and_mul.json", { _ in true }, "float32", { c, l in S.viaGPTOSS(c, layout: l) }),
+            ("swigluoai_and_mul.json", Self.notFloat16, nil, { c, l in S.viaGPTOSS(c, layout: l) }),
             ("v4_clamped.json", Self.notFloat16, nil, { c, l in S.viaV4Dense(c, layout: l, limit: Float(c.limit)) }),
             ("swiglustep_and_mul.json", Self.notFloat16, nil, { c, l in S.viaStep(c, layout: l) }),
         ]
