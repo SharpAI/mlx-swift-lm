@@ -120,13 +120,10 @@ enum SwigluGolden {
         return layout == "chunk" ? (c.x[base + col], c.x[base + c.d + col]) : (c.x[base + 2 * col], c.x[base + 2 * col + 1])
     }
 
-    /// Unit roundoff of the dtype the swiglu runs in: 2^-24 float32, 2^-8 bfloat16, 2^-11 float16.
+    /// Unit roundoff of the precision the swiglu's tail is computed in: 2^-8 bfloat16 (activation dtype), and
+    /// 2^-24 for float32 and float16, since float16 is formed in float32 (GPTOSS.swift gptossSwiglu).
     static func unitRoundoff(_ dtype: String) -> Double {
-        switch dtype {
-        case "bfloat16": return 1.0 / 256
-        case "float16": return 1.0 / 2048
-        default: return 1.0 / Double(1 << 24)
-        }
+        dtype == "bfloat16" ? 1.0 / 256 : 1.0 / Double(1 << 24)
     }
 
     /// Extra relative budget for the swigluoai sigmoid tail (INFERRED, standard conditioning argument, not measured):
@@ -461,16 +458,14 @@ struct ConformanceSwigluGoldenTests {
 
     @Test("swigluoai (alpha 1.702, limit 7) through GPT-OSS SwiGLUSwitchGLU, float16 tolerance")
     func gptossSwigluOAIFloat16() throws {
+        // float16 forms the swiglu in float32 and rounds once (GPTOSS.swift gptossSwiglu), so the tiny tail
+        // values are no longer flushed to zero.
         let r = try Self.check(
             "swigluoai_and_mul.json", label: "GPTOSS", only: { $0.dtype == "float16" },
             extraRtol: Self.oaiExtra
         ) { c, l in S.viaGPTOSS(c, layout: l) }
-        // In float16 the tail underflows: a few goldens of about 1e-7 come back as 0, and the atol is 1e-7.
-        ConformanceGap.knownIssue(
-            "float16 swigluoai underflows to 0 where the golden is about 1e-7 (atol 1e-7), so a few elements miss the tolerance"
-        ) {
-            ConformanceGap.expect(r.failures.isEmpty, "\(r.failures.prefix(3))")
-        }
+        #expect(r.failures.isEmpty, "\(r.failures.joined(separator: "\n"))")
+        #expect(r.nonzero > 0)
     }
 
     @Test("GPT-OSS swiglu keeps the activation dtype (float32 holds; bfloat16/float16 are promoted to float32: gap)")
