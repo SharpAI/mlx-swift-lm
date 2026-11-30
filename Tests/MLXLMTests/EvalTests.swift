@@ -284,6 +284,30 @@ public class EvalTests: XCTestCase {
         }
     }
 
+    func testMultiTokenCachedForwardIsCausalOnCPU() throws {
+        // A verify pass feeds several tokens at once. On CPU the attention fallback used to
+        // drop the `.causal` mask, so the first position attended to later draft tokens.
+        try Device.withDefaultDevice(.cpu) {
+            let model = makeQualityGateLlamaModel()
+            let parameters = GenerateParameters(maxTokens: 12, temperature: 0)
+            func firstPositionLogits(_ continuation: [Int]) throws -> MLXArray {
+                let cache = try model.newCache(parameters: parameters)
+                _ = model(
+                    LMInput.Text(tokens: MLXArray([1, 2, 3]))[text: .newAxis],
+                    cache: cache, state: nil)
+                let output = model(
+                    LMInput.Text(tokens: MLXArray(continuation))[text: .newAxis],
+                    cache: cache, state: nil)
+                return output.logits[0, 0, 0...]
+            }
+
+            let withOneFuture = try firstPositionLogits([40, 92, 7])
+            let withOtherFuture = try firstPositionLogits([40, 50, 33])
+            XCTAssertEqual(
+                abs(withOneFuture - withOtherFuture).max().item(Float.self), 0, accuracy: 1e-5)
+        }
+    }
+
     func testLogProbabilityReportingPreservesSeededSampling() throws {
         let model = makeQualityGateLlamaModel()
         let input = LMInput(text: .init(tokens: MLXArray([1, 2, 3])))
