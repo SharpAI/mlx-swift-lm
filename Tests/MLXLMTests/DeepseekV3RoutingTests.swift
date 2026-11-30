@@ -511,12 +511,15 @@ final class DeepseekV3RoutingTests: XCTestCase {
                 }
                 for ((_, g), (_, w)) in zip(got, want) {
                     largestDifference = max(largestDifference, abs(g - w))
-                    // The weights come back in bfloat16, rounded from float32
-                    // values that equal mlx-lm's: allow half a bfloat16 step
-                    // (8 significant bits) at the weight's magnitude.
-                    let halfStep = Float(pow(2, log2(Double(abs(w))).rounded(.down) - 8))
+                    // The weights come back in bfloat16. Locally the float32 scores match
+                    // mlx-lm exactly and the bfloat16 rounding is half a step, but bfloat16
+                    // CPU arithmetic varies by machine: on the CI runner a value near a
+                    // rounding midpoint landed one step away (0.00126 for 0.2644, the step is
+                    // 0.00195). Allow one full bfloat16 step (8 significant bits) at the
+                    // weight's magnitude. A wrong expert set is still caught separately.
+                    let oneStep = Float(pow(2, log2(Double(abs(w))).rounded(.down) - 7))
                     XCTAssertEqual(
-                        g, w, accuracy: halfStep + 1e-6,
+                        g, w, accuracy: oneStep + 1e-6,
                         "token \(token) weights: got \(got), mlx-lm \(want)", file: file,
                         line: line)
                 }
