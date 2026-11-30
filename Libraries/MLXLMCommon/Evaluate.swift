@@ -1839,24 +1839,19 @@ public struct SpeculativeTokenIterator: TokenIteratorProtocol {
                 let x = draftTokensList[i]
                 
                 // Force evaluation of distributions for this step
-                let pTarget = MLX.softmax(verifyLogits[i] / temp, axis: -1)
-                let pDraft = MLX.softmax(draftProcessedLogits[i] / temp, axis: -1)
+                // Both distributions are flattened to [Vocab]. The draft logits keep a batch
+                // axis ([1, Vocab]) while the verifier row is [Vocab], so indexing them with
+                // one `[x]` read a row of the wrong size and trapped in `item`.
+                let pTarget = MLX.softmax(verifyLogits[i].reshaped(-1) / temp, axis: -1)
+                let pDraft = MLX.softmax(draftProcessedLogits[i].reshaped(-1) / temp, axis: -1)
                 eval(pTarget, pDraft)
-                
-                // Access scalar probability (assuming logits are [1, Vocab] or [Vocab])
-                let pTargetX: Float
-                let pDraftX: Float
-                if pTarget.ndim == 2 {
-                    pTargetX = pTarget[0, x].item(Float.self)
-                    pDraftX = pDraft[0, x].item(Float.self)
-                } else {
-                    pTargetX = pTarget[x].item(Float.self)
-                    pDraftX = pDraft[x].item(Float.self)
-                }
-                
+
+                let pTargetX = pTarget[x].item(Float.self)
+                let pDraftX = pDraft[x].item(Float.self)
+
                 let acceptProb = Swift.min(1.0, pTargetX / Swift.max(pDraftX, 1e-9))
                 let u = Float.random(in: 0..<1)
-                
+
                 if u < acceptProb {
                     processor?.didSample(token: draftTokens[i])
                     pendingTokens.append(x)
@@ -1868,10 +1863,10 @@ public struct SpeculativeTokenIterator: TokenIteratorProtocol {
                     if sum > 1e-6 {
                         pResample = pResample / sum
                         let resampleLogits = MLX.log(MLX.maximum(pResample, MLXArray(1e-9)))
-                        finalToken = MLXRandom.categorical(resampleLogits)
+                        finalToken = MLXRandom.categorical(resampleLogits).reshaped([1])
                     } else {
                         // Fallback
-                        finalToken = MLXArray(mainTokensList[i])
+                        finalToken = MLXArray([mainTokensList[i]])
                     }
                     break
                 }
@@ -1890,8 +1885,10 @@ public struct SpeculativeTokenIterator: TokenIteratorProtocol {
         // position `accepted` — the correction token, or the bonus token if
         // every draft matched. It's already emitted via processor/pendingTokens
         // above; this just records the acceptance bookkeeping.
+        // The emitted prefix is the accepted draft tokens. With temperature above zero they
+        // can differ from the verifier's own samples in `mainTokens`, which are not emitted.
         recordLogProbabilities(
-            of: [concatenated([mainTokens[0 ..< accepted], finalTokenOut.reshaped([-1])])],
+            of: [concatenated([concatenated(draftTokens)[0 ..< accepted], finalTokenOut.reshaped([-1])])],
             sampledFrom: [verifyLogits[0 ... accepted]])
         mainCommittedPendingTokenCount = accepted
         // When every draft is accepted the draft cache still trails the main
@@ -2337,20 +2334,13 @@ public struct MTPTokenIterator: TokenIteratorProtocol {
                 let x = draftTokensList[i]
                 
                 // Force evaluation of distributions for this step
-                let pTarget = MLX.softmax(mainProcessedLogits[i] / temp, axis: -1)
-                let pDraft = MLX.softmax(draftProcessedLogits[i] / temp, axis: -1)
+                // Flatten both to [Vocab] so one `[x]` read is always a scalar (see the copy above).
+                let pTarget = MLX.softmax(mainProcessedLogits[i].reshaped(-1) / temp, axis: -1)
+                let pDraft = MLX.softmax(draftProcessedLogits[i].reshaped(-1) / temp, axis: -1)
                 eval(pTarget, pDraft)
-                
-                // Access scalar probability (assuming logits are [1, Vocab] or [Vocab])
-                let pTargetX: Float
-                let pDraftX: Float
-                if pTarget.ndim == 2 {
-                    pTargetX = pTarget[0, x].item(Float.self)
-                    pDraftX = pDraft[0, x].item(Float.self)
-                } else {
-                    pTargetX = pTarget[x].item(Float.self)
-                    pDraftX = pDraft[x].item(Float.self)
-                }
+
+                let pTargetX = pTarget[x].item(Float.self)
+                let pDraftX = pDraft[x].item(Float.self)
                 
                 let acceptProb = Swift.min(1.0, pTargetX / Swift.max(pDraftX, 1e-9))
                 let u = Float.random(in: 0..<1)
@@ -2367,10 +2357,10 @@ public struct MTPTokenIterator: TokenIteratorProtocol {
                         pResample = pResample / sum
                         // categorical takes raw logits, so we convert back
                         let resampleLogits = MLX.log(MLX.maximum(pResample, MLXArray(1e-9)))
-                        finalToken = MLXRandom.categorical(resampleLogits)
+                        finalToken = MLXRandom.categorical(resampleLogits).reshaped([1])
                     } else {
                         // Fallback
-                        finalToken = MLXArray(mainTokensList[i])
+                        finalToken = MLXArray([mainTokensList[i]])
                     }
                     break
                 }

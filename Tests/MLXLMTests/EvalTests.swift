@@ -284,6 +284,32 @@ public class EvalTests: XCTestCase {
         }
     }
 
+    func testSampledSpeculativeDecodingCompletesAndLogsProbabilities() throws {
+        // Temperature above zero takes the probabilistic acceptance branch. Its draft and
+        // verifier distributions must have the same shape, or the scalar reads trap.
+        try Device.withDefaultDevice(.cpu) {
+            let main = makeQualityGateLlamaModel()
+            let draft = makeQualityGateLlamaModel(seed: 19)
+            let prompt = LMInput(tokens: MLXArray([1, 2, 3]))
+            for seed in 0 ..< 4 {
+                let parameters = GenerateParameters(
+                    maxTokens: 12, temperature: 0.7, logProbabilities: 5,
+                    seed: UInt64(seed))
+                var speculative = try SpeculativeTokenIterator(
+                    input: prompt, mainModel: main, draftModel: draft,
+                    parameters: parameters, numDraftTokens: 3)
+                var tokens: [Int] = []
+                while let token = speculative.next() {
+                    let logged = try XCTUnwrap(speculative.lastLogProbabilities).materialize()
+                    XCTAssertEqual(logged.chosen.token, token)
+                    tokens.append(token)
+                }
+                XCTAssertEqual(tokens.count, 12)
+                XCTAssertTrue(tokens.allSatisfy { (0 ..< 100).contains($0) })
+            }
+        }
+    }
+
     func testMultiTokenCachedForwardIsCausalOnCPU() throws {
         // A verify pass feeds several tokens at once. On CPU the attention fallback used to
         // drop the `.causal` mask, so the first position attended to later draft tokens.

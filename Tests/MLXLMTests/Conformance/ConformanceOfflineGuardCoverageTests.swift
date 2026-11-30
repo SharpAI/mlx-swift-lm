@@ -20,7 +20,10 @@ struct ConformanceOfflineGuardCoverageTests {
     }()
 
     /// Non-Downloader `.download(` uses that are known and documented as unguarded (URLSession, not the protocol).
-    static let knownNonDownloader = ["URLSession.shared.download("]
+    /// `progress: .download(...)` is the `LoadProgress` case, and `".download(` opens a generated code string.
+    static let knownNonDownloader = [
+        "URLSession.shared.download(", "progress: .download(", "\".download(",
+    ]
 
     struct Site: CustomStringConvertible {
         let file: String
