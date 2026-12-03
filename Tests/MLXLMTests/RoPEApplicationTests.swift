@@ -780,6 +780,7 @@ enum PositionedQwenFamily: CaseIterable, Sendable {
                 model = self == .qwen35 ? MLXVLM.Qwen35(config) : MLXVLM.Qwen35MoE(config)
             default: throw PositionTestError.expectedLogits
             }
+            fillExpertWeights(model)
             model.train(false)
             eval(model)
             return model

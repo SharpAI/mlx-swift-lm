@@ -1363,6 +1363,11 @@ public class Qwen35TextModelInner: Module, LayerPartitionable, StreamableMoE {
     private func verifyStep(
         _ inputs: MLXArray, _ cache: [KVCache?], checkpointAfter: Int?
     ) -> MLXArray? {
+        // The compiled segments cannot eval mid-layer (SSD expert streaming)
+        // and bypass partitionedLayerCall (hybrid offload, per-layer eval).
+        guard !ExpertStreamingConfig.shared.isEnabled, !streamExperts,
+            (gpuLayerCount ?? layers.count) >= layers.count
+        else { return nil }
         guard inputs.ndim == 2, cache.count == layers.count else { return nil }
         let width = inputs.dim(1)
         // Only MTP verification asks for a recurrent checkpoint; other short

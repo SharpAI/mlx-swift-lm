@@ -159,19 +159,28 @@ public class Qwen3ModelInner: Module, LayerPartitionable {
         self.slidingWindow = args.slidingWindow
     }
 
+    /// One mask for the full-attention layers and one for the sliding-window
+    /// layers, each built from the first cache of that kind.
+    private func attentionMasks(h: MLXArray, cache: (Int) -> KVCache?) -> (
+        full: MLXFast.ScaledDotProductAttentionMaskMode,
+        sliding: MLXFast.ScaledDotProductAttentionMaskMode
+    ) {
+        let full = createAttentionMask(
+            h: h, cache: layerTypes.firstIndex(of: .fullAttention).flatMap(cache))
+        let sliding =
+            layerTypes.firstIndex(of: .slidingAttention).map {
+                createAttentionMask(h: h, cache: cache($0), windowSize: slidingWindow)
+            } ?? full
+        return (full, sliding)
+    }
+
     public func callAsFunction(_ inputs: MLXArray, cache: [KVCache]? = nil) -> MLXArray {
         var h = embedTokens(inputs)
 
-        let fullIndex = layerTypes.firstIndex(of: .fullAttention)
-        let slidingIndex = layerTypes.firstIndex(of: .slidingAttention)
-        let fullMask = createAttentionMask(h: h, cache: fullIndex.flatMap { cache?[$0] })
-        let slidingMask =
-            slidingIndex.map {
-                createAttentionMask(h: h, cache: cache?[$0], windowSize: slidingWindow)
-            } ?? fullMask
+        let masks = attentionMasks(h: h) { cache?[$0] }
 
         for (i, layer) in layers.enumerated() {
-            let mask = layerTypes[i] == .slidingAttention ? slidingMask : fullMask
+            let mask = layerTypes[i] == .slidingAttention ? masks.sliding : masks.full
             h = partitionedLayerCall(index: i, gpuLayerCount: gpuLayerCount) {
                 layer(h, mask: mask, cache: cache?[i])
             }
@@ -190,9 +199,10 @@ public class Qwen3ModelInner: Module, LayerPartitionable {
             for (i, v) in c.prefix(layers.count).enumerated() { normalized[i] = v }
             return normalized
         }()
-        let mask = createAttentionMask(h: h, cache: kvCache.first ?? nil)
+        let masks = attentionMasks(h: h) { kvCache[$0] }
         var captured: [Int: MLXArray] = [:]
         for (i, layer) in layers.enumerated() {
+            let mask = layerTypes[i] == .slidingAttention ? masks.sliding : masks.full
             h = partitionedLayerCall(index: i, gpuLayerCount: gpuLayerCount) {
                 layer(h, mask: mask, cache: kvCache[i])
             }

@@ -1946,7 +1946,6 @@ public struct SpeculativeTokenIterator: TokenIteratorProtocol {
         // the live entries stay untouched until the commit below.
         let verifyTokens = [y.tokens] + draftTokens
         let verifyInput = LMInput.Text(tokens: concatenated(verifyTokens))
-        let verifyStart = verifyInput.tokens.dim(0) - (numDraft + 1)
         let preVerifyState = state
         let mainResult = mainModel(
             verifyInput[text: .newAxis], cache: round?.caches ?? mainCache, state: state)
@@ -1954,6 +1953,9 @@ public struct SpeculativeTokenIterator: TokenIteratorProtocol {
             mainCacheStorage.commitProcessedTokens(verifyInput.cacheSequenceLength)
         }
         let mainLogits = mainResult.logits
+        // Counted from the end of the logits, not of the input: a staged round feeds
+        // the whole prompt tail, and a model may return only trailing positions.
+        let verifyStart = mainLogits.dim(1) - (numDraft + 1)
         state = mainResult.state
 
         let mainTokens: MLXArray

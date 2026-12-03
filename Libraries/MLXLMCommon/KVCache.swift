@@ -4,6 +4,12 @@ import Foundation
 import MLX
 import MLXNN
 
+/// A new array handle for `array`, so that a later in-place update of one cache
+/// does not reach the other. A scalar cannot be sliced, so it is reshaped.
+private func independentCacheState(_ array: MLXArray) -> MLXArray {
+    array.ndim == 0 ? array.reshaped([Int]()) : array[0...]
+}
+
 /// Materializes a bounded state view. A contiguous slice can still pin its source's allocation.
 func materializedCacheState(_ array: MLXArray) -> MLXArray {
     let input = array.ndim == 0 ? array.reshaped(1) : array
@@ -2019,7 +2025,7 @@ open class ArraysCache: BaseKVCache {
     }
 
     internal func copyContents(to new: ArraysCache) {
-        new.cache = cache.map { $0?[0...] }
+        new.cache = cache.map { $0.map(independentCacheState) }
         new.offset = self.offset
         new.leftPadding = self.leftPadding
         new.lengths = self.lengths
@@ -2232,7 +2238,7 @@ open class MambaCache: ArraysCache {
     }
 
     package func snapshot() -> Snapshot {
-        Snapshot(slots: cache.map { $0.map { $0[0...] } }, offset: offset)
+        Snapshot(slots: cache.map { $0.map(independentCacheState) }, offset: offset)
     }
 
     package func restore(_ snapshot: Snapshot) {
@@ -2247,7 +2253,7 @@ open class MambaCache: ArraysCache {
     /// An empty cache is checkpointed too: a round that starts before any state
     /// exists (an unprocessed prompt tail) must roll back to empty.
     open func checkpoint() {
-        savedState = cache.map { $0.map { $0[0...] } }  // deep copy
+        savedState = cache.map { $0.map(independentCacheState) }  // deep copy
         savedOffset = offset
     }
 

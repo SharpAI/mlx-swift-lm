@@ -53,8 +53,10 @@ final class PromptCheckpointNumericsTests: XCTestCase {
                 }
             }
             """#
-        return MellumModel(
+        let model = MellumModel(
             try JSONDecoder().decode(MellumConfiguration.self, from: Data(json.utf8)))
+        fillExpertWeights(model)
+        return model
     }
 
     private func qwen() throws -> any LanguageModel {

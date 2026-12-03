@@ -119,6 +119,7 @@ final class Qwen3NextCompiledDecodeTests: XCTestCase {
     func testRightPaddedBatchKeepsEachRowsLinearState() throws {
         MLXRandom.seed(43)
         let model = Qwen3NextModel(try configuration())
+        fillExpertWeights(model)
         let rows: [[Int32]] = [[1, 7, 3, 9, 2, 5], [4, 8, 6]]
         let width = rows.map(\.count).max()!
         let padded = rows.flatMap { $0 + Array(repeating: 0, count: width - $0.count) }

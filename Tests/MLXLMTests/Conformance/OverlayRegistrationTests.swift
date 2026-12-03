@@ -98,6 +98,9 @@ struct SharpAIOverlayTests {
         "Libraries/MLXVLM/Gemma4AssistantRegistration.swift": (
             1, "Gemma4 assistant MTP drafters; fork-only, into MTPDrafterTypeRegistry.shared"
         ),
+        "Libraries/MLXVLM/Models/Inkling2.swift": (
+            1, "Inkling2 DSpark drafter registration; upstream-owned, into MTPDrafterTypeRegistry.visionLanguage"
+        ),
     ]
 
     /// The helper's own directory is the only place allowed to call registerModelType freely.

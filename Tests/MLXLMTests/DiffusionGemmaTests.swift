@@ -251,6 +251,7 @@ struct DiffusionGemmaTests {
         arguments: [3, 5])
     func chunkedMediaPromptMatchesOnePass(windowSize: Int) throws {
         let model = DiffusionGemmaLanguageCore(try Self.configuration())
+        fillExpertWeights(model)
         eval(model)
         let embeddings = MLXRandom.normal([1, 12, 32], key: MLXRandom.key(0))
         let tokenTypes = MLXArray([0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0] as [Int32], [1, 12])

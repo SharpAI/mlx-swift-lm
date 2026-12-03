@@ -86,6 +86,7 @@ final class Qwen35CompiledVerifyTests: XCTestCase {
         let config = try tinyConfiguration()
         try withRandomState(MLXRandom.RandomState(seed: seed)) {
             let model = Qwen35TextModel(config)
+            fillExpertWeights(model)
             model.update(parameters: model.parameters().mapValues { $0.asType(dtype) })
             if quantized {
                 quantize(model: model, groupSize: 32, bits: 4)
@@ -156,5 +157,28 @@ final class Qwen35CompiledVerifyTests: XCTestCase {
             dtype: .bfloat16, batch: 1, width: 2, checkpointAfter: 1, seed: 25, quantized: true)
         try runSteps(
             dtype: .bfloat16, batch: 2, width: 2, checkpointAfter: 1, seed: 26, quantized: true)
+    }
+
+    /// Hybrid offload and per-layer streaming live in the general path, so
+    /// a verification step must not take the compiled segments under either.
+    func testVerifyStepYieldsToLayerPartitioning() throws {
+        let model = Qwen35TextModel(try tinyConfiguration())
+        eval(model)
+        let inner = model.model
+        // All four layers on the GPU is no split, so that case stays compiled.
+        for (gpuLayers, streaming, compiles) in [
+            (Int?.some(2), false, false), (nil, true, false), (4, false, true),
+        ] {
+            inner.gpuLayerCount = gpuLayers
+            inner.streamExperts = streaming
+            let cache = try model.newCache(parameters: nil)
+            let prompt = MLXRandom.randInt(0 ..< 32, [1, 7]).asType(.int32)
+            eval(inner.forward(prompt, cache: cache, applyFinalNorm: true))
+            let tokens = MLXRandom.randInt(0 ..< 32, [1, 2]).asType(.int32)
+            eval(inner.forward(tokens, cache: cache, applyFinalNorm: true, checkpointAfter: 1))
+            XCTAssertEqual(
+                inner.compiledVerifySegmentCount > 0, compiles,
+                "gpuLayerCount=\(String(describing: gpuLayers)) streamExperts=\(streaming)")
+        }
     }
 }

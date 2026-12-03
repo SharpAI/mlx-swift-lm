@@ -127,6 +127,8 @@ final class LFM2MoeRoutingTests: XCTestCase {
         let (block, x) = withRandomState(MLXRandom.RandomState(seed: 53)) {
             let block = Lfm2MoeSparseMoeBlock(config)
             // The gate stays float32 so that no two experts tie on a score.
+            // Zero experts would make every summation order agree.
+            fillExpertWeights(block)
             block.switchMLP.update(
                 parameters: block.switchMLP.parameters().mapValues { $0.asType(.bfloat16) })
             return (block, MLXRandom.normal([1, 64, 4]).asType(.bfloat16))
