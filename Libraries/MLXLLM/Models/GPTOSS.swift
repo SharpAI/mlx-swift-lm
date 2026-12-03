@@ -83,8 +83,9 @@ private func swiglu(_ xLinear: MLXArray, _ xGlu: MLXArray, alpha: Float = 1.702,
 {
     var xLinear = xLinear
     var xGlu = xGlu
-    xGlu = clip(xGlu, max: MLXArray(limit))
-    xLinear = clip(xLinear, min: MLXArray(-limit), max: MLXArray(limit))
+    // Plain Float bounds follow the activation dtype; an MLXArray bound would promote bf16 to f32.
+    xGlu = clip(xGlu, max: limit)
+    xLinear = clip(xLinear, min: -limit, max: limit)
 
     let gluScaled = alpha * xGlu
     let sig = sigmoid(gluScaled)
@@ -97,6 +98,15 @@ private let compiledSwiglu: @Sendable (MLXArray, MLXArray) -> MLXArray = compile
     shapeless: true
 ) { xLinear, xGlu in
     swiglu(xLinear, xGlu)
+}
+
+/// The swiglu in the activation dtype, except float16. Its sigmoid tail for a strongly negative gate
+/// (for example -10) is about 1e-8, below float16's normal range, so in float16 it underflows to zero or
+/// to a subnormal with large relative error. bfloat16 has the exponent range of float32 and keeps the
+/// activation dtype. For float16 the product is formed in float32 and rounded to float16 once.
+private func gptossSwiglu(_ xLinear: MLXArray, _ xGlu: MLXArray) -> MLXArray {
+    guard xGlu.dtype == .float16 else { return compiledSwiglu(xLinear, xGlu) }
+    return compiledSwiglu(xLinear.asType(.float32), xGlu.asType(.float32)).asType(.float16)
 }
 
 /// History serializer for GPT-OSS.
@@ -177,7 +187,7 @@ class SwiGLUSwitchGLU: Module {
         let xUp = upProj(x, idx, sortedIndices: doSort)
         let xGate = gateProj(x, idx, sortedIndices: doSort)
         x = downProj(
-            compiledSwiglu(xUp, xGate),
+            gptossSwiglu(xUp, xGate),
             idx,
             sortedIndices: doSort)
 

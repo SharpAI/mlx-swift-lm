@@ -243,7 +243,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cd SwiftLM
-          bash tests/test-speculative-eval.sh
+          # The Swift runtime backtracer refuses privileged executables here, so run the server under lldb:
+          # on a trap, lldb stops, prints every thread's backtrace into the server log, and exits.
+          WRAP="$RUNNER_TEMP/lldb-swiftlm.sh"
+          printf '%s\n' '#!/bin/bash' "exec lldb --batch -o run -o 'thread backtrace all' -- \"$PWD/.build/release/SwiftLM\" \"\$@\"" > "$WRAP"
+          chmod +x "$WRAP"
+          bash tests/test-speculative-eval.sh "$WRAP"
+
+      - name: "[swiftlm] Dump speculative server log on failure"
+        if: ${{ failure() }}
+        run: |
+          echo "=== speculative server log (last 400 lines) ==="
+          tail -n 400 /tmp/SwiftLM-test-speculative-eval.log || echo "no server log found"
+          echo "=== recent SwiftLM crash reports ==="
+          for f in $(ls -t "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i swiftlm | head -3); do
+            echo "--- $f"
+            head -c 6000 "$HOME/Library/Logs/DiagnosticReports/$f"
+          done || true
 
       - name: "[swiftlm] Copy Metal library to the build outputs"
         if: ${{ !cancelled() }}

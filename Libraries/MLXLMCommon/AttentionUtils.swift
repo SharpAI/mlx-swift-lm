@@ -158,8 +158,22 @@ private func fallbackScaledDotProductAttention(
     }
 
     var scores = (queries * scale).matmul(k.transposed(0, 1, 3, 2))
-    if let maskArray = mask.mask {
-        scores = scores + maskArray
+    if case .causal = mask {
+        // `.causal` carries no array, so `mask.mask` is nil and the fallback would attend
+        // to every key, including future tokens of a multi-token (verify) pass. Build the
+        // causal mask bottom-right aligned: query i sits at absolute position S - L + i.
+        let queryCount = queries.dim(2)
+        let keyCount = k.dim(2)
+        let allowed = createCausalMask(n: queryCount, offset: keyCount - queryCount)
+        let additive = MLX.where(allowed, MLXArray(Float(0)), MLXArray(-Float.infinity))
+        scores = scores + additive.asType(scores.dtype)
+    } else if let maskArray = mask.mask {
+        if maskArray.dtype == .bool {
+            let additive = MLX.where(maskArray, MLXArray(Float(0)), MLXArray(-Float.infinity))
+            scores = scores + additive.asType(scores.dtype)
+        } else {
+            scores = scores + maskArray
+        }
     }
     let softMaxScores = MLX.softmax(scores.asType(.float32), axis: -1).asType(scores.dtype)
     return matmul(softMaxScores, v)

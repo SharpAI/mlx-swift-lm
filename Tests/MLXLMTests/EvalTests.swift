@@ -231,6 +231,118 @@ public class EvalTests: XCTestCase {
         }
     }
 
+    func testSpeculativeLogProbabilitiesMatchTheMainModelDecodingAlone() throws {
+        // Two decodes of the same model are compared value for value and by top-k order, which
+        // TF32 matmuls (neural accelerators) perturb by up to ~3e-3 and reorder near-ties. CPU
+        // pins IEEE FP32; see MatmulPrecision.
+        try Device.withDefaultDevice(.cpu) {
+            try speculativeLogProbabilitiesMatchTheMainModelDecodingAlone()
+        }
+    }
+
+    private func speculativeLogProbabilitiesMatchTheMainModelDecodingAlone() throws {
+        let main = makeQualityGateLlamaModel()
+        let stranger = makeQualityGateLlamaModel(seed: 19)
+        let prompt = LMInput(tokens: MLXArray([1, 2, 3]))
+
+        let pairs: [(draft: LlamaModel, repetitionPenalty: Float?)] = [
+            (main, nil), (stranger, nil), (stranger, 1.3),
+        ]
+        for (draft, repetitionPenalty) in pairs {
+            let parameters = GenerateParameters(
+                maxTokens: 12, temperature: 0, logProbabilities: 5,
+                repetitionPenalty: repetitionPenalty)
+            var plain = try TokenIterator(input: prompt, model: main, parameters: parameters)
+            var speculative = try SpeculativeTokenIterator(
+                input: prompt, mainModel: main, draftModel: draft,
+                parameters: parameters, numDraftTokens: 3)
+
+            while let token = plain.next() {
+                let expected = try XCTUnwrap(plain.lastLogProbabilities).materialize()
+                XCTAssertEqual(speculative.next(), token)
+                let actual = try XCTUnwrap(speculative.lastLogProbabilities).materialize()
+
+                XCTAssertEqual(actual.chosen.token, token)
+                XCTAssertEqual(
+                    actual.chosen.logProbability, expected.chosen.logProbability, accuracy: 1e-4)
+                XCTAssertEqual(
+                    actual.topLogProbabilities.map(\.token),
+                    expected.topLogProbabilities.map(\.token))
+                for (a, e) in zip(actual.topLogProbabilities, expected.topLogProbabilities) {
+                    XCTAssertEqual(a.logProbability, e.logProbability, accuracy: 1e-4)
+                }
+            }
+            XCTAssertNil(speculative.next())
+
+            let telemetry = try XCTUnwrap(speculative.speculativeDecodingTelemetry)
+            if draft === main {
+                XCTAssertEqual(telemetry.acceptedDraftTokenCount, telemetry.draftTokenCount)
+            } else {
+                XCTAssertGreaterThan(telemetry.acceptedDraftTokenCount, 0)
+                XCTAssertLessThan(telemetry.acceptedDraftTokenCount, telemetry.draftTokenCount)
+            }
+        }
+    }
+
+    func testSampledSpeculativeDecodingCompletesAndLogsProbabilities() throws {
+        try Device.withDefaultDevice(.cpu) {
+            try runSampledSpeculativeDecoding()
+        }
+    }
+
+    /// The same run on the default device (GPU on Apple silicon), where the integration crash happened.
+    func testSampledSpeculativeDecodingOnDefaultDevice() throws {
+        try runSampledSpeculativeDecoding()
+    }
+
+    /// Temperature above zero takes the probabilistic acceptance branch. Its draft and verifier
+    /// distributions must have the same shape, and a rejected draft must resample a one-element token.
+    private func runSampledSpeculativeDecoding() throws {
+        let main = makeQualityGateLlamaModel()
+        let draft = makeQualityGateLlamaModel(seed: 19)
+        let prompt = LMInput(tokens: MLXArray([1, 2, 3]))
+        for seed in 0 ..< 4 {
+            let parameters = GenerateParameters(
+                maxTokens: 12, temperature: 0.7, logProbabilities: 5,
+                seed: UInt64(seed))
+            var speculative = try SpeculativeTokenIterator(
+                input: prompt, mainModel: main, draftModel: draft,
+                parameters: parameters, numDraftTokens: 3)
+            var tokens: [Int] = []
+            while let token = speculative.next() {
+                let logged = try XCTUnwrap(speculative.lastLogProbabilities).materialize()
+                XCTAssertEqual(logged.chosen.token, token)
+                tokens.append(token)
+            }
+            XCTAssertEqual(tokens.count, 12)
+            XCTAssertTrue(tokens.allSatisfy { (0 ..< 100).contains($0) })
+        }
+    }
+
+    func testMultiTokenCachedForwardIsCausalOnCPU() throws {
+        // A verify pass feeds several tokens at once. On CPU the attention fallback used to
+        // drop the `.causal` mask, so the first position attended to later draft tokens.
+        try Device.withDefaultDevice(.cpu) {
+            let model = makeQualityGateLlamaModel()
+            let parameters = GenerateParameters(maxTokens: 12, temperature: 0)
+            func firstPositionLogits(_ continuation: [Int]) throws -> MLXArray {
+                let cache = try model.newCache(parameters: parameters)
+                _ = model(
+                    LMInput.Text(tokens: MLXArray([1, 2, 3]))[text: .newAxis],
+                    cache: cache, state: nil)
+                let output = model(
+                    LMInput.Text(tokens: MLXArray(continuation))[text: .newAxis],
+                    cache: cache, state: nil)
+                return output.logits[0, 0, 0...]
+            }
+
+            let withOneFuture = try firstPositionLogits([40, 92, 7])
+            let withOtherFuture = try firstPositionLogits([40, 50, 33])
+            XCTAssertEqual(
+                abs(withOneFuture - withOtherFuture).max().item(Float.self), 0, accuracy: 1e-5)
+        }
+    }
+
     func testLogProbabilityReportingPreservesSeededSampling() throws {
         let model = makeQualityGateLlamaModel()
         let input = LMInput(text: .init(tokens: MLXArray([1, 2, 3])))
