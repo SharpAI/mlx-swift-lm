@@ -189,6 +189,7 @@ public class Gemma2ModelInner: Module, LayerPartitionable {
 public class Gemma2Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: Gemma2ModelInner
     let logitSoftCap: Float

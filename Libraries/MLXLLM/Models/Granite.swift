@@ -175,6 +175,7 @@ public class GraniteModelInner: Module, LayerPartitionable {
 public class GraniteModel: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
     let logitsScaling: Float
 
     public let model: GraniteModelInner

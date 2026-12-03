@@ -487,6 +487,7 @@ public class JambaModelInner: Module, LayerPartitionable, StreamableMoE {
 
 public class JambaModel: Module, LLMModel, KVCacheDimensionProvider {
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
     let modelType: String
     let config: JambaConfiguration
     public let model: JambaModelInner
@@ -496,7 +497,7 @@ public class JambaModel: Module, LLMModel, KVCacheDimensionProvider {
     public func newCache(parameters: GenerateParameters?) throws -> [KVCache] {
         try model.layers.map { layer in
             if layer.isAttn {
-                return try makeAttentionKVCache(parameters: parameters)
+                return try makeAttentionKVCache(parameters: parameters, start: .deferred)
             } else {
                 return MambaCache()
             }

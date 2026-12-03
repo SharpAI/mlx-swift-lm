@@ -108,10 +108,13 @@ public enum VLMTypeRegistry {
         "llava_qwen2": create(FastVLMConfiguration.self, FastVLM.init),
         "pixtral": create(PixtralConfiguration.self, PixtralVLM.init),
         "mistral3": create(Mistral3VLMConfiguration.self, Mistral3VLM.init),
+        "lfm3_vl": create(LFM3VLConfiguration.self, LFM3VL.init),
         "lfm2_vl": create(LFM2VLConfiguration.self, LFM2VL.init),
         "lfm2-vl": create(LFM2VLConfiguration.self, LFM2VL.init),
         "glm_ocr": create(GlmOcrConfiguration.self, GlmOcr.init),
         "muse_glimmer": create(MuseGlimmerConfiguration.self, MuseGlimmer.init),
+        "inkling2": create(Inkling2Configuration.self, Inkling2.init),
+        "inkling2_loop": create(Inkling2Configuration.self, Inkling2.init),
     ]
     // SharpAI: SL-51 overlays, UPSTREAM WINS -- a key the literal above registers keeps its creator.
     .merging(SharpAIVLMModelOverlays.vlm, uniquingKeysWith: SharpAIVLMModelOverlays.upstreamWins))
@@ -155,12 +158,15 @@ public enum VLMProcessorTypeRegistry {
             PixtralProcessorConfiguration.self, PixtralProcessor.init),
         "Mistral3Processor": create(
             Mistral3VLMProcessorConfiguration.self, Mistral3VLMProcessor.init),
+        "Lfm3VlProcessor": create(LFM3VLProcessorConfiguration.self, LFM3VLProcessor.init),
         "Lfm2VlProcessor": create(
             LFM2VLProcessorConfiguration.self, LFM2VLProcessor.init),
         "Glm46VProcessor": create(
             GlmOcrProcessorConfiguration.self, GlmOcrProcessor.init),
         "MuseGlimmerProcessor": create(
             MuseGlimmerProcessorConfiguration.self, MuseGlimmerProcessor.init),
+        "Inkling2Processor": create(
+            Inkling2ProcessorConfiguration.self, Inkling2Processor.init),
     ]
     // SharpAI: SL-51 processors, UPSTREAM WINS.
     .merging(SharpAIVLMModelOverlays.processors, uniquingKeysWith: SharpAIVLMModelOverlays.upstreamWins))

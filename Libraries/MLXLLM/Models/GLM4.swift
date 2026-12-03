@@ -168,6 +168,11 @@ public class GLM4ModelInner: Module, LayerPartitionable {
 public class GLM4Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart {
+        .compressed(
+            headDim: configuration.headDim > 0
+                ? configuration.headDim : configuration.hiddenSize / configuration.attentionHeads)
+    }
 
     public let model: GLM4ModelInner
     let configuration: GLM4Configuration

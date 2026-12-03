@@ -169,6 +169,7 @@ public final class Lille130mModelInner: Module, LayerPartitionable {
 public final class Lille130mModel: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     @ModuleInfo(key: "transformer") public var transformer: Lille130mModelInner
     private let configuration: Lille130mConfiguration

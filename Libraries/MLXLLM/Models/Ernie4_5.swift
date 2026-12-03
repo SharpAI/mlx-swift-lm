@@ -204,6 +204,7 @@ public class Ernie45ModelInner: Module, LayerPartitionable {
 public class Ernie45Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: Ernie45ModelInner
     private let tieWordEmbeddings: Bool

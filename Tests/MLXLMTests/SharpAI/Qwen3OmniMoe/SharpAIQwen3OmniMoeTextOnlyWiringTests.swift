@@ -96,7 +96,7 @@ struct SharpAIQwen3OmniMoeTextOnlyWiringTests {
             _ = try await p.prepare(input: video)
         }
         var audio = UserInput(prompt: "hi")
-        audio.audios = [.init(source: .array(MLXArray([0, 0, 0] as [Float])))]
+        audio.audios = [.init(source: .array(MLXArray([0, 0, 0] as [Float]).materialized()))]
         await #expect(throws: SharpAITextOnlyProcessorError.mediaNotSupported("audio")) {
             _ = try await p.prepare(input: audio)
         }

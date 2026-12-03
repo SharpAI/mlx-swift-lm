@@ -242,6 +242,7 @@ public class BaichuanM1Model: Module, LLMModel, KVCacheDimensionProvider {
 
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: BaichuanM1ModelInner
     let configuration: BaichuanM1Configuration
@@ -276,7 +277,7 @@ public class BaichuanM1Model: Module, LLMModel, KVCacheDimensionProvider {
             let kvCache = try makeHybridAttentionKVCache(
                 parameters: parameters,
                 slidingWindow: configuration.slidingWindow,
-                usesSlidingWindow: isSWA)
+                usesSlidingWindow: isSWA, start: .deferred)
             return CacheList(convCache, kvCache)
         }
     }

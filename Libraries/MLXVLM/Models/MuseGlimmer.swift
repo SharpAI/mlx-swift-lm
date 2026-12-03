@@ -457,9 +457,9 @@ private class MuseGlimmerTextAttention: Module {
         values = values.transposed(0, 2, 1, 3)
 
         if useRope {
-            let offset = cache?.offset ?? 0
-            queries = rope(queries, offset: offset)
-            keys = rope(keys, offset: offset)
+            let offset = cache?.ropeOffset
+            queries = applyRotaryPosition(rope, to: queries, offset: offset)
+            keys = applyRotaryPosition(rope, to: keys, offset: offset)
         }
 
         var output = attentionWithCacheUpdate(
@@ -590,6 +590,7 @@ private class MuseGlimmerLanguageModel: Module, KVCacheDimensionProvider {
 
     let config: MuseGlimmerTextConfiguration
     var kvHeads: [Int]
+    var kvCacheStart: KVCacheStart { .deferred }
 
     init(_ config: MuseGlimmerTextConfiguration) {
         self.config = config
@@ -606,7 +607,7 @@ private class MuseGlimmerLanguageModel: Module, KVCacheDimensionProvider {
             try makeHybridAttentionKVCache(
                 parameters: parameters,
                 slidingWindow: config.slidingWindow,
-                usesSlidingWindow: layerType == "sliding_attention")
+                usesSlidingWindow: layerType == "sliding_attention", start: .deferred)
         }
     }
 
@@ -1129,6 +1130,7 @@ public class MuseGlimmer: Module, VLMModel, KVCacheDimensionProvider {
 
     public var vocabularySize: Int { config.vocabularySize }
     public var kvHeads: [Int] { languageModel.kvHeads }
+    public var kvCacheStart: KVCacheStart { .deferred }
     public var toolCallFormat: ToolCallFormat? { .atem }
     public var reasoningConfig: ReasoningConfig? { OnyxReasoningProtocol.glimmer }
 

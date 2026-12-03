@@ -173,6 +173,7 @@ public class Olmo2ModelInner: Module, LayerPartitionable {
 public class Olmo2Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: Olmo2ModelInner
     private let tieWordEmbeddings: Bool
