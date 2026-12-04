@@ -86,18 +86,6 @@ struct SharpAIOverlayTests {
     /// A new call site fails the lint until it either goes through SharpAIOverlay.registerIfAbsent
     /// or is added here with a reason. Counts are exact so a removed call also forces an update.
     static let allowList: [String: (count: Int, why: String)] = [
-        "Libraries/MLXVLM/Qwen35VLMMTPRegistration.swift": (
-            2, "Qwen3.5 VLM MTP drafters; fork-only, into MTPDrafterTypeRegistry.visionLanguage"
-        ),
-        "Libraries/MLXLLM/Qwen35TextMTPRegistration.swift": (
-            3, "Qwen3.5 text MTP drafters; fork-only, into MTPDrafterTypeRegistry.shared"
-        ),
-        "Libraries/MLXLLM/LFM2DSparkRegistration.swift": (
-            1, "LFM2 DSpark block-drafter registration; upstream-owned, into MTPDrafterTypeRegistry.shared"
-        ),
-        "Libraries/MLXVLM/Gemma4AssistantRegistration.swift": (
-            1, "Gemma4 assistant MTP drafters; fork-only, into MTPDrafterTypeRegistry.shared"
-        ),
         "Libraries/MLXVLM/Models/Inkling2.swift": (
             1, "Inkling2 DSpark drafter registration; upstream-owned, into MTPDrafterTypeRegistry.visionLanguage"
         ),
