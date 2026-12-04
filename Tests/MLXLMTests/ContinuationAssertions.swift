@@ -259,10 +259,14 @@ struct ContinuationAssertions {
             // agree almost exactly, since imageB's patches never reach imageA's
             // features.
             let t1Length = t1.dim(1)
+            // Recurrent caches (hybrid models' linear-attention layers) are not indexed
+            // by sequence position: their state after the whole transcript cannot be
+            // sliced back to t1, so only the sequence caches are compared.
             let cacheDivergence =
-                zip(cacheF.map(\.state), wState)
-                .map { fLayerState, wLayerState in
-                    zip(fLayerState, wLayerState)
+                zip(cacheF, wState)
+                .filter { cache, _ in !(cache is ArraysCache) }
+                .map { cache, wLayerState in
+                    zip(cache.state, wLayerState)
                         .map { fState, wState in
                             maxAbsDiff(fState[.ellipsis, ..<t1Length, 0...], wState)
                         }
