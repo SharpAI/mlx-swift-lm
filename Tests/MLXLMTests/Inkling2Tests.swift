@@ -236,8 +236,13 @@ struct Inkling2KernelTests {
         var ringV = v
         if let ringIndex {
             let n = s - keep
-            let order = MLXArray(
-                (0 ..< s).map { Int32($0 < keep ? $0 : keep + ($0 - ringIndex + n) % n) })
+            // Spelled out: as one expression this exceeds Swift 6.2's type-checker budget.
+            let slotKeys: [Int32] = (0 ..< s).map { (slot: Int) -> Int32 in
+                if slot < keep { return Int32(slot) }
+                let wrapped: Int = (slot - ringIndex + n) % n
+                return Int32(keep + wrapped)
+            }
+            let order = MLXArray(slotKeys)
             ringK = k.take(order, axis: 2)
             ringV = v.take(order, axis: 2)
         }
