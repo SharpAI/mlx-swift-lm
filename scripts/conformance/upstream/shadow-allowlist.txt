@@ -1,6 +1,5 @@
 # Files outside Libraries/MLXLMCommon/SharpAIOverlay/ that may call registerModelType directly.
 # Everything else must use SharpAIOverlay.registerIfAbsent (README rule 4). One repo-relative path per line.
 # Keep in step with OverlayRegistrationTests.allowList (exact call counts live there).
-Libraries/MLXVLM/Models/Inkling2.swift
 # Defines registerModelType itself.
 Libraries/MLXLMCommon/Registries/ModelTypeRegistry.swift
