@@ -85,11 +85,7 @@ struct SharpAIOverlayTests {
     /// Existing direct call sites (file path relative to the repo root -> expected call count, why).
     /// A new call site fails the lint until it either goes through SharpAIOverlay.registerIfAbsent
     /// or is added here with a reason. Counts are exact so a removed call also forces an update.
-    static let allowList: [String: (count: Int, why: String)] = [
-        "Libraries/MLXVLM/Models/Inkling2.swift": (
-            1, "Inkling2 DSpark drafter registration; upstream-owned, into MTPDrafterTypeRegistry.visionLanguage"
-        ),
-    ]
+    static let allowList: [String: (count: Int, why: String)] = [:]
 
     /// The helper's own directory is the only place allowed to call registerModelType freely.
     static let helperDirectory = "Libraries/MLXLMCommon/SharpAIOverlay/"
