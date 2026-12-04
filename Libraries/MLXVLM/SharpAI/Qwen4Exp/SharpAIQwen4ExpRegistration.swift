@@ -2,7 +2,7 @@
 //
 // Builds the text path of Qwen4ExpForCausalLM (model.language_model.* plus lm_head). The vision
 // tower (model.visual.*) and the MTP head (mtp.*) are not ported; the sanitizer drops their keys.
-// VLMTypeRegistry is not edited; the overlay consumer wires this dictionary in.
+// Not wired: upstream's MLXLLM Qwen4ExpModel serves qwen4_exp (upstream wins).
 
 import Foundation
 import MLXLMCommon

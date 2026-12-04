@@ -27,7 +27,6 @@ public enum SharpAIVLMModelOverlays {
         "opencua",
         "openpangu_vl",
         "qwen3_omni_moe",
-        "qwen4_exp",
         "step1",
     ]
 
@@ -59,7 +58,6 @@ public enum SharpAIVLMModelOverlays {
         "phi4-siglip",
         "qianfan_ocr",
         "qwen3_omni_moe",
-        "qwen4_exp",
         "step1",
     ]
 
@@ -84,7 +82,6 @@ public enum SharpAIVLMModelOverlays {
         add(SharpAIPhi4SiglipOverlay.creators)
         add(SharpAIQianfanOcrOverlay.creators)
         add(SharpAIQwen3OmniMoeOverlay.creators)
-        add(SharpAIQwen4ExpOverlay.creators)
         add(SharpAIStep1Overlay.creators)
         return all
     }()

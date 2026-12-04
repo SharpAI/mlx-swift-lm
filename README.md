@@ -4,8 +4,8 @@ MLX Swift LM is a Swift package to build tools and applications with large langu
 
 > [!IMPORTANT]
 > **This is the SharpAI fork of [ml-explore/mlx-swift-lm](https://github.com/ml-explore/mlx-swift-lm).**
-> It tracks upstream (nothing in upstream `main` is missing here) and adds **128 new model types**
-> (57 LLM, 72 VLM, one in both) on top of upstream's 101, plus DeepSeek-V4 support, an offline mode and a
+> It tracks upstream (nothing in upstream `main` is missing here) and adds **127 new model types**
+> (57 LLM, 71 VLM, one in both) on top of upstream's 110, plus DeepSeek-V4 support, an offline mode and a
 > conformance test suite. The table below shows exactly where each model stands.
 > Counts are for the commit this README ships with; [How to recount](#how-to-recount) reproduces them.
 
@@ -13,27 +13,29 @@ MLX Swift LM is a Swift package to build tools and applications with large langu
 
 | | Upstream `ml-explore/mlx-swift-lm` | This fork: usable through the factory today | This fork: implemented in the repo (added on top) |
 | --- | ---: | ---: | ---: |
-| **LLM** (`LLMTypeRegistry`) | 67 | **112** (+45) | **+57** new types |
-| **VLM** (`VLMTypeRegistry`) | 22 | **35** (+13) | **+72** new types |
+| **LLM** (`LLMTypeRegistry`) | 71 | **117** (+46) | **+57** new types |
+| **VLM** (`VLMTypeRegistry`) | 27 | **43** (+16) | **+71** new types |
 | **Embedder** (`EmbedderTypeRegistry`) | 12 | **13** (+1) | — |
 
 **The 127 new implementations are the main difference.** They live in `Libraries/MLXLLM/SharpAI/` (56) and
 `Libraries/MLXVLM/SharpAI/` (71): model classes, configuration, weight sanitizing and creators, each with
-unit tests. 40 of the LLM ones are wired into `LLMModelFactory` and load through the real factory path; the
+unit tests. 41 of the LLM ones are wired into `LLMModelFactory` and load through the real factory path; the
 remaining LLM ones and the other VLM ones follow (VLM needs processors first). If upstream registers the same
 `model_type`, upstream wins. They are tested air-gapped: each wired model loads a deterministic synthetic
 checkpoint (config.json plus safetensors, generated locally, nothing downloaded) and runs a forward pass.
 Reports from real use are welcome.
 
-The 45 extra LLM types usable today are the 40 wired ones plus `deepseek_v3_2`, `gemma4_assistant`,
+The 46 extra LLM types usable today are the 41 wired ones plus `deepseek_v3_2`, `gemma4_assistant`,
 `glm_moe_dsa`, `jamba_3b` and `deepseek_v4` (DeepSeek-V4, registered through a fork hook that wins over
 upstream). The fork also adds 2 and changes 40 existing upstream LLM model files.
-The 13 extra VLM types usable today are `cosmos3_omni`, `eagle_2_5_vl`, `intern_s2_preview`, `interns1_pro`,
-`interns2_mobius`, `kimi_k3`, `moondream3`, `opencua`, `openpangu_vl`, `phi4-siglip`, `qwen3_omni_moe`,
-`qwen4_exp` and `step1`. **Eight of them are text-only for now** (`interns1_pro`, `interns2_mobius`, `kimi_k3`,
-`opencua`, `openpangu_vl`, `qwen3_omni_moe`, `qwen4_exp`, `step1`; the newest three are `opencua`,
-`openpangu_vl` and `qwen3_omni_moe`): image, video and audio input is rejected with a clear error. The other
-five (`cosmos3_omni`, `eagle_2_5_vl`, `intern_s2_preview`, `moondream3`, `phi4-siglip`) have a real processor. The 1 extra embedder type is `modernbert`.
+The 16 extra VLM types usable today are `cosmos3_omni`, `eagle_2_5_vl`, `intern_s2_preview`, `interns1_pro`,
+`interns2_mobius`, `isaac`, `kimi_k3`, `moondream3`, `NemotronH_Nano_Omni_Reasoning_V3`, `nemotron_parse`,
+`opencua`, `openpangu_vl`, `phi4-siglip`, `qianfan_ocr`, `qwen3_omni_moe` and `step1`. **Nine of them are
+text-only for now** (`interns1_pro`, `interns2_mobius`, `isaac`, `kimi_k3`, `NemotronH_Nano_Omni_Reasoning_V3`,
+`opencua`, `openpangu_vl`, `qwen3_omni_moe`, `step1`): image, video and audio input is rejected with a clear
+error. The other seven (`cosmos3_omni`, `eagle_2_5_vl`, `intern_s2_preview`, `moondream3`, `nemotron_parse`,
+`phi4-siglip`, `qianfan_ocr`) have a real processor. `qwen4_exp` is served by upstream's `MLXLLM`
+`Qwen4ExpModel` (text only); the fork's `MLXVLM` copy stays in the tree but is not wired. The 1 extra embedder type is `modernbert`.
 
 Other differences from upstream:
 
