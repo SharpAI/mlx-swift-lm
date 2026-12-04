@@ -718,9 +718,11 @@ public class KVCacheSimple: BaseKVCache, CustomDebugStringConvertible {
 
     public override var isTrimmable: Bool { true }
 
+    /// TurboKV-compressed history can't be trimmed, only the fp16 tail.
+    public override var maxTrimCount: Int { offset - compressedOffset }
+
     @discardableResult
     public override func trim(_ n: Int) -> Int {
-        // TurboKV-compressed history can't be trimmed, only the fp16 tail.
         let trimmed = min(offset - compressedOffset, n)
         offset -= trimmed
         return trimmed

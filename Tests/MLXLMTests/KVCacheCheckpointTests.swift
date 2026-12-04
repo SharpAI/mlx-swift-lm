@@ -96,6 +96,27 @@ final class KVCacheCheckpointTests: XCTestCase {
         XCTAssertEqual(contents(earlier), before)
     }
 
+    func testRestoreRefusesToRewindIntoTurboCompressedHistory() throws {
+        let cache = KVCacheSimple()
+        cache.turboQuantEnabled = true
+        cache.turboMinActivationTokens = 0
+        let live = KVCacheStorage([cache], plan: .disabled)
+        func append(_ count: Int) {
+            let chunk = MLXArray.ones([1, 1, count, 128], dtype: .float16)
+            _ = cache.update(keys: chunk, values: chunk)
+            live.commitProcessedTokens(count)
+        }
+        append(4)
+        let checkpoint = try XCTUnwrap(live.checkpoint())
+        append(1020)
+        XCTAssertGreaterThan(cache.compressedOffset, 4)
+        XCTAssertEqual(cache.maxTrimCount, cache.offset - cache.compressedOffset)
+
+        XCTAssertFalse(live.restore(checkpoint))
+        XCTAssertEqual(cache.offset, 1024)
+        XCTAssertEqual(live.processedTokenCount, 1024)
+    }
+
     func testRestoreRefusesAnotherLayout() throws {
         let checkpoint = try XCTUnwrap(storage(0 ..< 4).checkpoint())
         let other = KVCacheStorage([KVCacheSimple(), MambaCache()], plan: .disabled)
