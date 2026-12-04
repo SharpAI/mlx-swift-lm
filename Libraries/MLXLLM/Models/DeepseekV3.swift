@@ -239,7 +239,7 @@ class DeepseekV3MLP: Module, UnaryLayer {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        self.downProj(silu(self.gateProj(x)) * self.upProj(x))
+        self.downProj(swiGLU(self.gateProj(x), self.upProj(x)))
     }
 }
 
