@@ -748,8 +748,10 @@ final class LFM3Tests: XCTestCase {
                 let rotated = concatenated([-halves[1], halves[0]], axis: -1)
                 let expected = x * cos(emb) + rotated * sin(emb)
                 let actual = applyRotaryPosition(attention.rope, to: x, offset: .scalar(offset))
+                // Float32 angles are 2^-8 apart at 32768, so allow half that spacing for long
+                // offsets: the two GPU paths differ by 1.23e-3 there on GitHub's macOS 15 runner.
                 XCTAssertLessThan(
-                    abs(actual - expected).max().item(Float.self), 1e-3,
+                    abs(actual - expected).max().item(Float.self), max(1e-3, Float(offset).ulp / 2),
                     "factor \(factor), offset \(offset)")
             }
         }
