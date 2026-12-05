@@ -90,9 +90,8 @@ jobs:
       - name: "[lib] Install MLX Metal library"
         if: ${{ !cancelled() }}
         run: |
-          python3 -m venv /tmp/mlx_venv
-          /tmp/mlx_venv/bin/pip install --quiet mlx
-          MLX_LIB=$(find /tmp/mlx_venv -name "mlx.metallib" | head -n 1)
+          # Pinned to the MLX release of the mlx-swift checkout (see the script).
+          MLX_LIB=$(bash scripts/ci/mlx-metallib.sh mlx-swift /tmp/mlx_venv)
           # Copy to build root and release root
           cp $MLX_LIB .build/release/ 2>/dev/null || true
           cp $MLX_LIB ./ 2>/dev/null || true
@@ -233,9 +232,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           cd SwiftLM
-          python3 -m venv /tmp/mlx_venv
-          /tmp/mlx_venv/bin/pip install --quiet mlx
-          MLX_LIB=$(find /tmp/mlx_venv -name "mlx.metallib" | head -n 1)
+          # Pinned to the MLX release of the mlx-swift that SwiftLM was just built against.
+          MLX_LIB=$(bash ../scripts/ci/mlx-metallib.sh mlx-swift /tmp/mlx_venv)
           cp $MLX_LIB .build/release/ 2>/dev/null || true
           echo "MLX_METAL_LIB=$MLX_LIB" >> "$GITHUB_ENV"
 
@@ -309,15 +307,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           swift package resolve
-          # The metallib must come from the same MLX release as the C++ the Swift build compiles. That release is the
-          # version in mlx-swift's bundled mlx/version.h, so pin the PyPI wheel to it (a missing wheel fails loudly here).
-          MLX_VER=$(awk '/#define MLX_VERSION_(MAJOR|MINOR|PATCH) /{v[$2]=$3} END{printf "%s.%s.%s", v["MLX_VERSION_MAJOR"], v["MLX_VERSION_MINOR"], v["MLX_VERSION_PATCH"]}' mlx-swift/Source/Cmlx/mlx/mlx/version.h)
-          echo "$MLX_VER" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::cannot read the MLX version from mlx-swift (got '$MLX_VER')"; exit 1; }
-          echo "MLX version of the mlx-swift checkout: $MLX_VER"
-          rm -rf /tmp/mlx_venv_sealed
-          python3 -m venv /tmp/mlx_venv_sealed
-          /tmp/mlx_venv_sealed/bin/pip install --quiet "mlx==$MLX_VER"
-          find /tmp/mlx_venv_sealed -name "mlx.metallib" | head -n 1 > /tmp/mlx_metallib_path
+          # The metallib of the MLX release in the mlx-swift checkout (see the script).
+          MLX_LIB=$(bash scripts/ci/mlx-metallib.sh mlx-swift /tmp/mlx_venv_sealed)
+          echo "$MLX_LIB" > /tmp/mlx_metallib_path
           test -s /tmp/mlx_metallib_path
 
       - name: "[sealed] Build and test with network blocked"
