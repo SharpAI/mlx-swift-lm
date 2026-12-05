@@ -182,13 +182,16 @@ final class ToolCallBatchTests: XCTestCase {
 
     func testCancellingTheCollectorCancelsTheCalls() async {
         let log = EventLog()
+        // Names the type: the Swift 6.2 region isolation checker rejects `Self` in this closure.
         let collector = Task {
             var batch = ToolCallBatch(
                 options: [.whenWritten],
-                dispatch: Self.dispatch(log) { _ in try await Task.sleep(for: .seconds(60)) })
-            batch.append(Self.call("a"))
+                dispatch: ToolCallBatchTests.dispatch(log) { _ in
+                    try await Task.sleep(for: .seconds(60))
+                })
+            batch.append(ToolCallBatchTests.call("a"))
             await log.wait(for: "start a")
-            return try await Self.results(batch)
+            return try await ToolCallBatchTests.results(batch)
         }
         await log.wait(for: "start a")
         collector.cancel()

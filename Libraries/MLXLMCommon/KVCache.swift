@@ -2233,6 +2233,14 @@ open class MambaCache: ArraysCache {
     /// Mark as trimmable to enable speculative decoding on hybrid Attention+Mamba models.
     open override var isTrimmable: Bool { true }
 
+    /// Recurrent state rewinds only to a held ``checkpoint()``. Without one, ``trim(_:)``
+    /// takes nothing back, so prompt reuse must restore a snapshot or rebuild instead.
+    open override var maxTrimCount: Int { savedState == nil ? 0 : offset }
+
+    open override func isTrimmable(after positions: Int) -> Bool {
+        positions == 0 || savedState != nil
+    }
+
     /// A copy of the recurrent state and offset, for restoring later.
     package struct Snapshot {
         fileprivate let slots: [MLXArray?]

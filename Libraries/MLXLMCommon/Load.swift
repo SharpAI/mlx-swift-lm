@@ -414,16 +414,20 @@ private func mtpAddOnWeightURLs(in modelDirectory: URL, excluding selected: [URL
     return urls.sorted { $0.path < $1.path }
 }
 
-/// Like ``loadModelCheckpoint(urls:)``, but reads each file serially and leaves the tensors
-/// lazy, so nothing is paged in until it is used.
-private func loadModelCheckpointLazily(urls: [URL]) throws -> ModelCheckpoint {
+/// Like ``loadModelCheckpoint(urls:excludedNamespaces:)``, but reads each file serially and
+/// leaves the tensors lazy, so nothing is paged in until it is used.
+private func loadModelCheckpointLazily(urls: [URL], excludedNamespaces: [String]) throws
+    -> ModelCheckpoint
+{
+    let exclusions = CheckpointNameMapping(excludedNamespaces.map { .excludePrefix($0) })
     var weights = [String: MLXArray]()
     var weightMetadata = [String: [String: String]]()
     var firstMetadata = [String: String]()
     for url in urls {
         let (fileWeights, metadata) = try loadArraysAndMetadata(url: url)
-        weights.merge(fileWeights) { _, new in new }
-        for name in fileWeights.keys { weightMetadata[name] = metadata }
+        let included = fileWeights.filter { exclusions.mapName($0.key) != nil }
+        weights.merge(included) { _, new in new }
+        for name in included.keys { weightMetadata[name] = metadata }
         if firstMetadata.isEmpty { firstMetadata = metadata }
     }
     return ModelCheckpoint(
@@ -498,7 +502,8 @@ public func loadWeights(
             streamsThisModel
             // Load lazily: the concurrent loader reads every tensor, including the experts
             // that SSD streaming pages in on demand, which fills RAM and pushes into swap.
-            ? try loadModelCheckpointLazily(urls: loadURLs)
+            ? try loadModelCheckpointLazily(
+                urls: loadURLs, excludedNamespaces: excludedNamespaces)
             : try loadModelCheckpoint(urls: loadURLs, excludedNamespaces: excludedNamespaces)
         checkpoint.perLayerQuantization = perLayerQuantization
         // upstream-watch: SharpAI addition, see ModelCheckpoint.modelDirectory.

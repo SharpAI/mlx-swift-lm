@@ -527,6 +527,27 @@ final class ModelComponentTests: XCTestCase {
         }
     }
 
+    /// The expert-streaming loader leaves out the same namespaces as the concurrent one.
+    func testExpertStreamingLoadDefersOnDemandComponentTensors() throws {
+        let checkpoint = try writeCheckpoint()
+        defer { try? FileManager.default.removeItem(at: checkpoint.directory) }
+        let previousManager = ExpertStreamerManager.shared
+        ExpertStreamingConfig.shared.activate(modelDirectory: checkpoint.directory)
+        defer {
+            ExpertStreamingConfig.shared.deactivate()
+            ExpertStreamerManager.shared = previousManager
+        }
+
+        let model = Captioner()
+        try loadWeights(
+            modelDirectory: checkpoint.directory, model: model, quantization: quantization)
+
+        XCTAssertEqual(model.loadedNames, Set(raw(checkpoint.text).keys))
+        XCTAssertNil(model.tower)
+        try assertParameters(of: model, match: checkpoint.text)
+        try assertParameters(of: model.vision.load(), match: checkpoint.visual)
+    }
+
     /// Lazy and immediate loads of one model instance agree with fresh loads.
     func testReloadingSwitchesBetweenLazyAndImmediate() throws {
         let checkpoint = try writeCheckpoint()
