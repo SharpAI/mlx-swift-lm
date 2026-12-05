@@ -964,6 +964,7 @@ private class Gemma4TextExperts: Module {
 public class Gemma4TextModel: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public var lastHiddenState: MLXArray? { return model.lastHiddenState }
     public var hiddenStateBeforeNorm: MLXArray? { return model.hiddenStateBeforeNorm }
@@ -1105,7 +1106,7 @@ public class Gemma4TextModel: Module, LLMModel, KVCacheDimensionProvider {
             try makeHybridAttentionKVCache(
                 parameters: parameters,
                 slidingWindow: config.slidingWindow,
-                usesSlidingWindow: config.layerTypes[i] != "full_attention")
+                usesSlidingWindow: config.layerTypes[i] != "full_attention", start: .deferred)
         }
     }
 }

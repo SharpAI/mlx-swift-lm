@@ -104,7 +104,7 @@ class Exaone4MLP: Module, UnaryLayer {
     }
 
     public func callAsFunction(_ x: MLXArray) -> MLXArray {
-        down(silu(gate(x)) * up(x))
+        down(swiGLU(gate(x), up(x)))
     }
 }
 
@@ -186,6 +186,7 @@ public class Exaone4ModelInner: Module, LayerPartitionable {
 public class Exaone4Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: Exaone4ModelInner
     let configuration: Exaone4Configuration
@@ -227,7 +228,7 @@ public class Exaone4Model: Module, LLMModel, KVCacheDimensionProvider {
             try makeHybridAttentionKVCache(
                 parameters: parameters,
                 slidingWindow: configuration.slidingWindow,
-                usesSlidingWindow: layer.attention.isLocal)
+                usesSlidingWindow: layer.attention.isLocal, start: .deferred)
         }
     }
 }

@@ -150,7 +150,7 @@ class Internlm2MLP: Module, UnaryLayer {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        return w2(silu(w1(x)) * w3(x))
+        return w2(swiGLU(w1(x), w3(x)))
     }
 }
 
@@ -220,6 +220,7 @@ public class InternLM2ModelInner: Module, LayerPartitionable {
 public class InternLM2Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: InternLM2ModelInner
 

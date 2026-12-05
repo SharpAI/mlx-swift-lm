@@ -239,7 +239,7 @@ class DeepseekV3MLP: Module, UnaryLayer {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        self.downProj(silu(self.gateProj(x)) * self.upProj(x))
+        self.downProj(swiGLU(self.gateProj(x), self.upProj(x)))
     }
 }
 
@@ -425,6 +425,7 @@ public class DeepseekV3ModelInner: Module, LayerPartitionable, StreamableMoE {
 
 public class DeepseekV3Model: Module, LLMModel, KVCacheDimensionProvider, LoRAModel {
     public var kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     var args: DeepseekV3Configuration
     public var model: DeepseekV3ModelInner

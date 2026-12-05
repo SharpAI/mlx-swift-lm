@@ -111,7 +111,7 @@ class Olmo3MLP: Module, UnaryLayer {
     }
 
     func callAsFunction(_ x: MLXArray) -> MLXArray {
-        return down(silu(gate(x)) * up(x))
+        return down(swiGLU(gate(x), up(x)))
     }
 }
 
@@ -200,6 +200,7 @@ public class Olmo3ModelInner: Module, LayerPartitionable {
 public class Olmo3Model: Module, LLMModel, KVCacheDimensionProvider {
     public let vocabularySize: Int
     public let kvHeads: [Int]
+    public var kvCacheStart: KVCacheStart { .deferred }
 
     public let model: Olmo3ModelInner
     let args: Olmo3Configuration
@@ -237,7 +238,7 @@ public class Olmo3Model: Module, LLMModel, KVCacheDimensionProvider {
             try makeHybridAttentionKVCache(
                 parameters: parameters,
                 slidingWindow: args.slidingWindow,
-                usesSlidingWindow: layerType != "full_attention")
+                usesSlidingWindow: layerType != "full_attention", start: .deferred)
         }
     }
 }

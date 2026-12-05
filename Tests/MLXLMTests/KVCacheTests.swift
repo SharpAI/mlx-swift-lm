@@ -10,6 +10,7 @@ private let cacheCreators: [@Sendable () -> any KVCache] = [
     { QuantizedKVCache() },
     { VarianceNormalizedKVCache(tileSize: 32, keyBits: 4, valueBits: 4) },
     { ChunkedKVCache(chunkSize: 16) },
+    { DirectAttentionKVCache() },
     { ArraysCache(size: 2) },
     { MambaCache() },
 ]
@@ -2158,6 +2159,30 @@ private final class ProtocolDefaultTrimmabilityCache: KVCache {
             nativeCache.metaState == [
                 "32", "1056", "4", "4", "2", "33", "0", "1", "float16", "float16",
             ])
+    }
+
+    @Test func testVarianceNormalizedKVCachePrefillAttentionMatchesMaterializedAttention() {
+        let nativeCache = VarianceNormalizedKVCache(
+            tileSize: 32, keyBits: 4, valueBits: 2, sinkhornIterations: 2)
+        let materializedCache = VarianceNormalizedKVCache(
+            tileSize: 32, keyBits: 4, valueBits: 2, sinkhornIterations: 2)
+        // 64 causal queries take the fused route over a slab, pending tiles and a raw tail.
+        let queries = deterministicTensor(shape: [1, 4, 64, 64], salt: 7)
+        let keys = deterministicTensor(shape: [1, 2, 1_090, 64], salt: 8)
+        let values = deterministicTensor(shape: [1, 2, 1_090, 64], salt: 9)
+        let scale = 1 / sqrt(Float(64))
+
+        let native = attentionWithCacheUpdate(
+            queries: queries, keys: keys, values: values, cache: nativeCache,
+            scale: scale, mask: .causal)
+        let (cachedKeys, cachedValues) = materializedCache.update(keys: keys, values: values)
+        let materialized = attentionWithCacheUpdate(
+            queries: queries, keys: cachedKeys, values: cachedValues, cache: nil,
+            scale: scale, mask: .causal)
+        eval(native, materialized)
+
+        #expect(native.shape == [1, 4, 64, 64])
+        #expect(relativeRMSError(native, materialized) < 1e-3)
     }
 
     @Test func testApplyAttentionMaskSuppressesBoolMaskedLogits() {
