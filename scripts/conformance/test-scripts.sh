@@ -161,17 +161,51 @@ cl 'Updating https://github.com/swiftlang/swift-syntax.git'; [ $? -eq 71 ]; chec
 cl 'Cloning https://github.com/swiftlang/swift-syntax.git'; [ $? -eq 71 ]; check "resolve-log: a bare 'Cloning https' is flagged (71)" $?
 cl '[1/1] Fetching https://github.com/apple/swift-numerics'; [ $? -eq 71 ]; check "resolve-log: a progress-prefixed fetch is flagged (71)" $?
 
-# 10. ci.yml sealed-offline job (SL-28): pinned MLX wheel, no silent metallib copy, explicit PASS/FAIL line, still non-blocking.
+# 10. ci.yml: every metallib comes from the script that pins it, and the sealed-offline phase (SL-28) keeps its guarantees:
+#     no silent metallib copy, explicit PASS/FAIL line, still non-blocking.
 ci="$here/../../.github/workflows/ci.yml"
-sealed=$(awk '/^  sealed-offline:/{p=1} p' "$ci")
-[ -n "$sealed" ]; check "ci.yml: sealed-offline job exists" $?
-! printf '%s\n' "$sealed" | grep -Eq 'pip install[^\n]* mlx *$'; check "ci.yml sealed job: no unpinned 'pip install mlx'" $?
-printf '%s\n' "$sealed" | grep -q 'mlx==\$MLX_VER'; check "ci.yml sealed job: mlx wheel pinned to the version of the mlx-swift checkout" $?
-printf '%s\n' "$sealed" | grep -q 'MLX_VERSION_MAJOR'; check "ci.yml sealed job: version derived from mlx-swift's mlx/version.h" $?
-! printf '%s\n' "$sealed" | grep -q '2>/dev/null || true'; check "ci.yml sealed job: no silent '2>/dev/null || true'" $?
-printf '%s\n' "$sealed" | grep -q 'metallib not installed'; check "ci.yml sealed job: a metallib copy that installs nothing fails loudly" $?
-printf '%s\n' "$sealed" | grep -q 'SEALED-OFFLINE: '; check "ci.yml sealed job: summary prints an explicit SEALED-OFFLINE: PASS/FAIL line" $?
-printf '%s\n' "$sealed" | grep -q 'continue-on-error: true'; check "ci.yml sealed job: still continue-on-error (observation phase)" $?
-printf '%s\n' "$sealed" | grep -q 'rev-parse HEAD'; check "ci.yml sealed job: records the mlx-swift revision it ran against" $?
+! grep -Eq "pip3? install.*[ \"']mlx([=<>~! \"']|$)" "$ci"; check "ci.yml: no 'pip install mlx' outside the pinning script" $?
+[ "$(grep -Ec '^ *MLX_LIB=\$\(bash (\.\./)?scripts/ci/mlx-metallib\.sh mlx-swift /tmp/mlx_venv(_sealed)?\)$' "$ci")" -eq 3 ]; check "ci.yml: lib, swiftlm and sealed phases all use mlx-metallib.sh" $?
+sealed=$(awk '/- name: "\[sealed\] Record/{p=1} p' "$ci")
+[ -n "$sealed" ]; check "ci.yml: sealed-offline phase exists" $?
+! printf '%s\n' "$sealed" | grep -q '2>/dev/null || true'; check "ci.yml sealed phase: no silent '2>/dev/null || true'" $?
+printf '%s\n' "$sealed" | grep -q 'metallib not installed'; check "ci.yml sealed phase: a metallib copy that installs nothing fails loudly" $?
+printf '%s\n' "$sealed" | grep -q 'SEALED-OFFLINE: '; check "ci.yml sealed phase: summary prints an explicit SEALED-OFFLINE: PASS/FAIL line" $?
+printf '%s\n' "$sealed" | grep -q 'continue-on-error: true'; check "ci.yml sealed phase: still continue-on-error (observation phase)" $?
+printf '%s\n' "$sealed" | grep -q 'rev-parse HEAD'; check "ci.yml sealed phase: records the mlx-swift revision it ran against" $?
+
+# 11. mlx-metallib.sh (stub python3 and pip: no network).
+ml="$here/../ci/mlx-metallib.sh"
+mkdir -p "$tmp/ml/bin" "$tmp/ml/sw/Source/Cmlx/mlx/mlx" "$tmp/ml/bad/Source/Cmlx/mlx/mlx" "$tmp/ml/keep"
+printf '#define MLX_VERSION_MAJOR 7\n#define MLX_VERSION_MINOR 8\n#define MLX_VERSION_PATCH 9\n' >"$tmp/ml/sw/Source/Cmlx/mlx/mlx/version.h"
+echo '// no version here' >"$tmp/ml/bad/Source/Cmlx/mlx/mlx/version.h"
+cat >"$tmp/ml/bin/python3" <<'STUB'
+#!/usr/bin/env bash
+# stands in for `python3 -m venv <dir>`; the pip it creates logs its arguments and "installs" the requested version
+v="$3"; mkdir -p "$v/bin"; touch "$v/pyvenv.cfg"
+cat >"$v/bin/pip" <<'PIP'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_LOG"
+echo "pip chatter on stdout"
+v=$(cd "$(dirname "$0")/.." && pwd); req="${!#}"; ver="${STUB_METAL_VER:-${req#mlx==}}"
+mkdir -p "$v/lib/site-packages/mlx_metal-$ver.dist-info" "$v/lib/site-packages/mlx/lib"
+[ -n "${STUB_NO_LIB:-}" ] || echo lib >"$v/lib/site-packages/mlx/lib/mlx.metallib"
+PIP
+chmod +x "$v/bin/pip"
+STUB
+chmod +x "$tmp/ml/bin/python3"
+run_ml() { PATH="$tmp/ml/bin:$PATH" STUB_LOG="$tmp/ml/pip.log" bash "$ml" "$@" 2>"$tmp/ml/err"; }
+out=$(run_ml "$tmp/ml/sw" "$tmp/ml/venv"); s=$?
+[ "$s" -eq 0 ]; check "mlx-metallib: succeeds for a readable version" $?
+[ "$out" = "$tmp/ml/venv/lib/site-packages/mlx/lib/mlx.metallib" ]; check "mlx-metallib: stdout is only the metallib path" $?
+grep -q 'install --quiet mlx==7.8.9$' "$tmp/ml/pip.log"; check "mlx-metallib: installs the version in version.h" $?
+touch "$tmp/ml/venv/stale"; run_ml "$tmp/ml/sw" "$tmp/ml/venv" >/dev/null && [ ! -e "$tmp/ml/venv/stale" ]; check "mlx-metallib: an existing venv is recreated, not reused" $?
+run_ml "$tmp/ml/bad" "$tmp/ml/venv2" >/dev/null; [ $? -ne 0 ] && [ ! -e "$tmp/ml/venv2" ]; check "mlx-metallib: unreadable version fails before installing" $?
+run_ml "$tmp/ml/none" "$tmp/ml/venv3" >/dev/null; [ $? -ne 0 ]; check "mlx-metallib: missing checkout fails" $?
+STUB_METAL_VER=7.9.0 run_ml "$tmp/ml/sw" "$tmp/ml/venv4" >/dev/null; [ $? -ne 0 ]; check "mlx-metallib: a different mlx-metal release fails" $?
+STUB_NO_LIB=1 run_ml "$tmp/ml/sw" "$tmp/ml/venv5" >/dev/null; [ $? -ne 0 ]; check "mlx-metallib: a wheel without a metallib fails" $?
+touch "$tmp/ml/keep/file"; run_ml "$tmp/ml/sw" "$tmp/ml/keep" >/dev/null; [ $? -ne 0 ] && [ -f "$tmp/ml/keep/file" ]; check "mlx-metallib: refuses to delete a directory that is not a venv" $?
+run_ml "$tmp/ml/sw" >/dev/null; [ $? -eq 64 ]; check "mlx-metallib: wrong usage gives 64" $?
+run_ml "$tmp/ml/sw" "" >/dev/null; [ $? -eq 64 ]; check "mlx-metallib: an empty venv path gives 64" $?
 
 exit "$fail"
