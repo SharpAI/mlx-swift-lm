@@ -84,7 +84,7 @@ public struct SignedBlockHadamard: Sendable, Equatable {
 ///
 /// The three-op form (`asType(.float32) * signs`, `hadamardTransform`, `asType`) moves every
 /// activation through memory as float32 three times. Here the values stay in float32 registers.
-/// Each simdgroup transforms a 256-element slice with register butterflies and
+/// Each simdgroup transforms a slice of its block with register butterflies and
 /// `simd_shuffle_xor`, and the slices of a block combine through threadgroup memory. Only the
 /// summation order differs from `hadamardTransform`.
 private enum SignedBlockHadamardKernel {
@@ -92,7 +92,7 @@ private enum SignedBlockHadamardKernel {
     /// `x`, shaped `[..., blocks, blockSize]`, rotated block by block with `signs` over each row.
     static func rotate(_ x: MLXArray, signs: MLXArray, inverse: Bool) -> MLXArray {
         let blockSize = x.dim(-1)
-        let simdgroups = max(blockSize / sliceSize, 1)
+        let simdgroups = min(max(blockSize / sliceSize, 1), maximumSimdgroups)
         let threads = x.size / blockSize * min(blockSize, 32) * simdgroups
         return kernel(
             [x, signs],
@@ -102,9 +102,14 @@ private enum SignedBlockHadamardKernel {
             outputShapes: [x.shape], outputDTypes: [x.dtype])[0]
     }
 
-    /// Elements one simdgroup transforms, eight a lane. A short butterfly chain spreads even a
+    /// Elements one simdgroup transforms (eight a lane) up to ``maximumSimdgroups``. A short butterfly chain spreads even a
     /// single decode row over several simdgroups.
     private static let sliceSize = 256
+
+    /// Keeps a threadgroup at 256 threads. A pipeline's limit can be below the 512 that
+    /// 16 simdgroups need (384 on GitHub's macOS runners), so larger blocks give each
+    /// simdgroup a longer slice.
+    private static let maximumSimdgroups = 8
 
     /// One block of `N` elements per `L` lanes of `S` simdgroups: each lane holds `R` values
     /// `r * L + lane` of its simdgroup's slice. Register butterflies combine the `r` bits,
