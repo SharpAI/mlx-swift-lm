@@ -174,7 +174,7 @@ public final class SharpAICosmos3OmniModel: Module, VLMModel, KVCacheDimensionPr
             SharpAICosmos3OmniSanitizer.partitionGeneration(named)
 
         var result = kept
-        for (key, value) in understanding.sanitize(weights: understandingWeights) {
+        for (key, value) in try understanding.sanitize(weights: understandingWeights) {
             let prefixed = Self.understandingPrefix + key
             guard result[prefixed] == nil else {
                 throw SharpAICosmos3OmniError.duplicateWeightKey(prefixed)
