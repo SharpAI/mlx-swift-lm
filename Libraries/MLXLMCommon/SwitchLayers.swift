@@ -13,7 +13,7 @@ public let compiledSiluProduct: @Sendable (MLXArray, MLXArray) -> MLXArray = com
 public let compiledGeluApproximateProduct: @Sendable (MLXArray, MLXArray) -> MLXArray = compile(
     shapeless: true
 ) { gate, up in
-    geluApproximate(gate) * up
+    MLXNN.geluApproximate(gate) * up
 }
 
 public let weightedExpertSum: @Sendable (MLXArray, MLXArray) -> MLXArray = compile(
@@ -1145,7 +1145,8 @@ open class SwitchGLU: Module, @unchecked Sendable {
         _ x: MLXArray, _ indices: MLXArray, weights: MLXArray
     ) -> Bool {
         let projections = [gateProj, upProj, downProj]
-        return inputDims.isMultiple(of: 64)
+        return Device.defaultDevice().deviceType == .gpu
+            && inputDims.isMultiple(of: 64)
             && x.ndim == 2
             && x.dim(1) == inputDims
             && x.dtype == .bfloat16
@@ -1237,13 +1238,14 @@ open class FusedGateUpSwitchGLU: Module {
         hiddenDims: Int,
         numExperts: Int,
         activation: @escaping (MLXArray) -> MLXArray,
+        activationProduct: (@Sendable (MLXArray, MLXArray) -> MLXArray)? = nil,
         bias: Bool = false
     ) {
         self.inputDims = inputDims
         self.hiddenDims = hiddenDims
         self.numExperts = numExperts
         self.activation = activation
-        self.activationProduct = nil
+        self.activationProduct = activationProduct
 
         self._gateUpProj.wrappedValue = SwitchLinear(
             inputDims: inputDims, outputDims: 2 * hiddenDims, numExperts: numExperts, bias: bias)
