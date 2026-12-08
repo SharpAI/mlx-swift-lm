@@ -515,7 +515,8 @@ public final class VLMModelFactory: GenericModelFactory {
             perLayerQuantization: baseConfig.perLayerQuantization,
             lazyLoad: configuration.lazyLoad,
             weightFileSelection: configuration.weightFileSelection,
-            excludedComponents: configuration.excludedComponents)
+            excludedComponents: configuration.excludedComponents,
+            embeddingStorage: configuration.embeddingStorage)
 
         let tokenizer = try await tokenizerTask
         try model.validate(tokenizer: tokenizer)
@@ -560,7 +561,8 @@ public final class VLMModelFactory: GenericModelFactory {
             toolCallFormat: mutableConfiguration.toolCallFormat,
             reasoningConfig: mutableConfiguration.reasoningConfig,
             messageGenerator: mutableConfiguration.messageGenerator,
-            generationConfig: mutableConfiguration.generationConfig)
+            generationConfig: mutableConfiguration.generationConfig,
+            embeddingStorage: configuration.embeddingStorage)
 
         return .init(
             configuration: modelConfig, model: model, processor: processor,
@@ -590,6 +592,12 @@ func resolveProcessorConfiguration(
         ?? configuration.processorType
     guard let processorType else {
         throw missingProcessorTypeError(filename: configuration.filename)
+    }
+    // LFM2-VL image settings can span both files.
+    if processorType == "Lfm2VlProcessor",
+        let data = try LFM2VLImageSettings.resolvedConfiguration(directory: modelDirectory)
+    {
+        return VLMProcessorConfiguration(data: data, processorType: processorType)
     }
     // SharpAI: SL-51 PR3. Some processors read `config.json`, not the checkpoint's processor file.
     let data = try registry.processorConfigurationData(for: context) ?? configuration.data

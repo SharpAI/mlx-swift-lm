@@ -225,6 +225,40 @@ public class ChatSessionToolRoundTripTests: XCTestCase {
         }
     }
 
+    /// Prefills `base`'s prompts two positions at a time. While `cancelsPrefill` is set, it
+    /// cancels the task that prefills once the first chunk is in the cache.
+    private final class CancellingPrefillModel: Module, LanguageModel {
+        let base: any LanguageModel
+        var cancelsPrefill = false
+
+        init(_ base: any LanguageModel) {
+            self.base = base
+            super.init()
+        }
+
+        func prepare(
+            _ input: LMInput, cache: [KVCache], state: LMOutput.State?, prefill: PrefillParameters
+        ) throws -> PrepareResult {
+            var prefill = prefill
+            prefill.stepSize = 2
+            prefill.chunking = .remainder
+            if cancelsPrefill {
+                prefill.progress = { _, _ in withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            return try base.prepare(input, cache: cache, state: state, prefill: prefill)
+        }
+
+        func callAsFunction(
+            _ input: LMInput.Text, cache: [KVCache]?, state: LMOutput.State?
+        ) -> LMOutput {
+            base(input, cache: cache, state: state)
+        }
+
+        func newCache(parameters: GenerateParameters?) throws -> [KVCache] {
+            try base.newCache(parameters: parameters)
+        }
+    }
+
     private static func makeModel() -> Gemma3TextModel {
         let config = Gemma3TextConfiguration.smallConfiguration(
             vocabularySize: 100)
@@ -655,6 +689,80 @@ public class ChatSessionToolRoundTripTests: XCTestCase {
         XCTAssertEqual(model.sums(at: prompt.count)?.cached, prompt.reduce(0, +))
     }
 
+    func testCancelledPrefillKeepsTheChunksItCompleted() async throws {
+        let tokenizer = FixedTemplateTokenizer()
+        let model = CancellingPrefillModel(Self.makeModel())
+        // Tool-result prefills stop between pieces of this size.
+        var parameters = GenerateParameters(maxTokens: 48)
+        parameters.prefill.stepSize = 2
+        // The test awaits each use before the next.
+        nonisolated(unsafe) let session = ChatSession(
+            Self.makeContext(
+                tokenizer: tokenizer, messageGenerator: DefaultMessageGenerator(), model: model),
+            generateParameters: parameters, tools: [Self.weatherTool])
+        var calls: [ToolCall] = []
+        for try await generation in session.streamDetails(
+            to: "Weather in Rome and Paris?", images: [], videos: [])
+        {
+            if case .toolCall(let call) = generation { calls.append(call) }
+        }
+        let (romeCall, parisCall) = (try XCTUnwrap(calls.first), try XCTUnwrap(calls.last))
+        let rome = Chat.Message.tool("Rome is sunny", id: romeCall.id, name: "get_weather")
+
+        model.cancelsPrefill = true
+        let boxed = PrefillingSession(session: session)
+        let prefill = Task { try await boxed.session.prefill(toolResults: [rome]) }
+        do {
+            _ = try await prefill.value
+            XCTFail("the prefill must stop when its task is cancelled")
+        } catch is CancellationError {}
+        model.cancelsPrefill = false
+
+        var info: GenerateCompletionInfo?
+        for try await generation in session.streamDetails(to: [
+            rome, .tool("Paris is sunny", id: parisCall.id, name: "get_weather"),
+        ]) {
+            if case .info(let completion) = generation { info = completion }
+        }
+        let answer = try XCTUnwrap(info)
+        let renders = tokenizer.renders
+        // Past the first prompt by the chunk the prefill completed, short of Rome's result.
+        XCTAssertGreaterThan(answer.cachedPromptTokenCount, try XCTUnwrap(renders.first).count)
+        XCTAssertLessThan(answer.cachedPromptTokenCount, renders[1].count - 1)
+        XCTAssertEqual(
+            answer.cachedPromptTokenCount + answer.promptTokenCount, renders.last?.count)
+    }
+
+    func testResponseAfterOneCancelledInItsPrefillReadsTheWholePrompt() async throws {
+        let tokenizer = FixedTemplateTokenizer()
+        let model = CancellingPrefillModel(Self.makeModel())
+        let session = ChatSession(
+            Self.makeContext(
+                tokenizer: tokenizer, messageGenerator: DefaultMessageGenerator(), model: model),
+            generateParameters: GenerateParameters(maxTokens: 48), tools: [Self.weatherTool])
+        for try await _ in session.streamDetails(to: "Weather in Rome?", images: [], videos: []) {}
+
+        model.cancelsPrefill = true
+        do {
+            for try await _ in session.streamDetails(
+                to: "And in Paris, Berlin and Madrid?", images: [], videos: [])
+            {}
+            XCTFail("the response must stop when its prefill is cancelled")
+        } catch is CancellationError {}
+        model.cancelsPrefill = false
+
+        var info: GenerateCompletionInfo?
+        for try await generation in session.streamDetails(
+            to: "And in Lisbon?", images: [], videos: [])
+        {
+            if case .info(let completion) = generation { info = completion }
+        }
+        let answer = try XCTUnwrap(info)
+        XCTAssertEqual(
+            answer.cachedPromptTokenCount + answer.promptTokenCount,
+            tokenizer.renders.last?.count)
+    }
+
     func testTemplateThatSkipsEmptyResultsPrefillsTheSameTokens() async throws {
         let plain = try await prefillRomeThenAnswer(
             Self.makeContext(
@@ -915,4 +1023,10 @@ public class ChatSessionToolRoundTripTests: XCTestCase {
             "",
             "generated text is already represented by the raw cache and must not be replayed")
     }
+}
+
+/// SharpAI: the Swift 6.2 region checker rejects capturing the non-Sendable session in a
+/// `Task`. The test awaits each use before the next.
+private struct PrefillingSession: @unchecked Sendable {
+    let session: ChatSession
 }
