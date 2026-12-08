@@ -357,13 +357,14 @@ struct ConformanceDequantGoldenTests {
         G.check("e8m0/\(byte)", G.mismatch(got, [Double](repeating: want, count: 32), rtol: 0, atol: 0))
     }
 
-    @Test("e8m0 byte 255: vLLM's formula overflows float32 to inf (torch float8_e8m0fnu says NaN)")
+    @Test("e8m0 byte 255 decodes to NaN, as torch float8_e8m0fnu does (vLLM's formula gives inf)")
     func e8m0Byte255() {
         let sp = G.dict(G.load("e8m0.json")["special"])
         #expect(sp["byte"] as? Int == 255)
         #expect(sp["vllm_formula_float32"] as? String == "inf")
+        // MLX 0.32.4 and earlier shifted the byte into the exponent and produced inf.
         let got = G.mxfp4Dequant(rows: 1, cols: 32, packed: [Int](repeating: 0x22, count: 16), scales: [255])
-        G.check("e8m0/255", G.mismatch(got, [Double](repeating: .infinity, count: 32), rtol: 0, atol: 0))
+        #expect(got.count == 32 && got.allSatisfy { $0.isNaN }, "got \(got.prefix(4))")
     }
 
     // MARK: mxfp4
