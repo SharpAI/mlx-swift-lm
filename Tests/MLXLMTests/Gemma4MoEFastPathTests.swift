@@ -162,8 +162,12 @@ final class Gemma4MoEFastPathTests: XCTestCase {
 
             for tokens in [1, 19] {
                 let x = MLXRandom.normal([tokens, 64]).asType(.bfloat16)
-                let indices = MLXArray((0 ..< tokens * 8).map { UInt32(($0 * 5 + $0 / 8) % 8) })
-                    .reshaped(tokens, 8)
+                // Typed step by step: Xcode 26.3 cannot type-check the one-line form in time.
+                let routes: [UInt32] = (0 ..< tokens * 8).map { (index: Int) -> UInt32 in
+                    let expert: Int = (index * 5 + index / 8) % 8
+                    return UInt32(expert)
+                }
+                let indices = MLXArray(routes).reshaped(tokens, 8)
                 assertExact(fused(x, indices), unfused(x, indices))
             }
         }

@@ -557,10 +557,15 @@ struct D1Tests {
             try #require(vision.pixels.shape == [2, 288, 768])
             #expect(vision.spatialShapes.map { [$0.0, $0.1] } == [[14, 20], [24, 12]])
             let secondRun: [Int] = [304] + Array(repeating: 303, count: 72) + [305]
-            #expect(
-                inputs.trunk
-                    == [300, 301] + encode("user\n") + singleViewRun + secondRun
-                    + encode("A B\n\n\nQUESTION:\n" + D1Prompt.suffixText(finished, aliases: [])))
+            // Built in parts: Xcode 26.3 cannot type-check the one-expression form in time.
+            let questionText: String =
+                "A B\n\n\nQUESTION:\n" + D1Prompt.suffixText(finished, aliases: [])
+            var expectedTrunk: [Int] = [300, 301]
+            expectedTrunk += encode("user\n")
+            expectedTrunk += singleViewRun
+            expectedTrunk += secondRun
+            expectedTrunk += encode(questionText)
+            #expect(inputs.trunk == expectedTrunk)
 
             let decision = try model.answerLogProbabilities(
                 trunk: inputs.trunk, branches: [], vision: vision)
@@ -661,12 +666,12 @@ struct D1Tests {
             let withState = try model.decisionInputs(
                 state: "A B", questions: [finished], images: [picture.userImage],
                 tokenizer: tinyTokenizer)
-            #expect(
-                withState.trunk
-                    == [300, 301] + tinyTokenizer.encode(text: "user\n", addSpecialTokens: false)
-                    + singleViewRun
-                    + tinyTokenizer.encode(
-                        text: "A B\n\n\nQUESTION:\n" + suffix, addSpecialTokens: false))
+            let questionText: String = "A B\n\n\nQUESTION:\n" + suffix
+            var expectedTrunk: [Int] = [300, 301]
+            expectedTrunk += tinyTokenizer.encode(text: "user\n", addSpecialTokens: false)
+            expectedTrunk += singleViewRun
+            expectedTrunk += tinyTokenizer.encode(text: questionText, addSpecialTokens: false)
+            #expect(withState.trunk == expectedTrunk)
         }
     }
 
