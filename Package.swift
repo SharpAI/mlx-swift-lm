@@ -84,10 +84,10 @@ let package = Package(
         // In standalone CI, the checkout step clones SharpAI/mlx-swift
         // into ../mlx-swift so this path resolves correctly.
         // ─────────────────────────────────────────────────────────────────────────
-        .package(
-            path: "../mlx-swift",
-            traits: [.trait(name: "JACCL", condition: .when(traits: ["JACCL"]))]
-        ),
+        // Upstream wires its JACCL trait through to mlx-swift here. The fork does not: CI rewrites
+        // this exact one-line form with sed (.github/workflows/ci.yml) and upstream-sync.yml
+        // checks that the line survives a merge, so the mlx-swift defaults (JACCL on) stay.
+        .package(path: "../mlx-swift"),
         // 602.0.0 floor: swift.org publishes signed prebuilt swift-syntax artifacts only for
         // >= 602 tags on current toolchains; a 600.x/601.x resolution falls back to the full
         // source compile of swift-syntax.
