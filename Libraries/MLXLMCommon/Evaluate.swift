@@ -3077,6 +3077,10 @@ public func generate(
 ///     concurrent tasks. This is opt-in and only applied on GPU devices that support wired
 ///     memory control (macOS 15 / iOS 18 / tvOS 18 or newer).
 ///   - tools: Optional tool schemas used to parse tool-call arguments and authorize function names.
+///   - reasoningPrimedInside: Whether the rendered prompt already opened a reasoning block, when the
+///     caller knows. `nil` (the default) reads the end of `input`, which is wrong when `input` is only
+///     the part of the prompt that a restored KV cache did not cover, since the opening delimiter was
+///     in the part that is cached.
 /// - Returns: An `AsyncStream` that emits `Generation` values, including generated text chunks (`.chunk`),
 ///   accepted tool calls (`.toolCall`), rejected tool-call attempts (`.rejectedToolCall`), and
 ///   completion information (`.info`).
@@ -3117,10 +3121,11 @@ public func generate(
     parameters: GenerateParameters, context: ModelContext,
     components: GenerationComponents = .init(),
     wiredMemoryTicket: WiredMemoryTicket? = nil,
-    tools: [[String: any Sendable]]? = nil
+    tools: [[String: any Sendable]]? = nil,
+    reasoningPrimedInside: Bool? = nil
 ) throws -> AsyncStream<Generation> {
     // Read the prompt before the iterator queues its prefill, which this would wait for.
-    let reasoningPrimedInside = promptPrimesReasoning(
+    let reasoningPrimedInside = reasoningPrimedInside ?? promptPrimesReasoning(
         input: input, modelConfiguration: context.configuration, tokenizer: context.tokenizer)
     if let diffusionModel = context.model as? any BlockDiffusionLanguageModel {
         let iterator = try BlockDiffusionTokenIterator(
@@ -3208,6 +3213,10 @@ public func generate(
 ///   - components: optional behavioral components, e.g. a custom ``LogitProcessor``
 ///   - wiredMemoryTicket: Optional wired memory ticket for policy-based coordination.
 ///   - tools: Optional tool schemas used to parse arguments and authorize function names.
+///   - reasoningPrimedInside: Whether the rendered prompt already opened a reasoning block, when the
+///     caller knows. `nil` (the default) reads the end of `input`, which is wrong when `input` is only
+///     the part of the prompt that a restored KV cache did not cover, since the opening delimiter was
+///     in the part that is cached.
 /// - Returns: An `AsyncStream` that emits text, accepted or rejected tool calls, and completion
 ///   information as `Generation` values.
 /// - Throws: An error if the iterator initialization fails.
@@ -3222,10 +3231,11 @@ public func generate(
     numDraftTokens: Int = 2,
     components: GenerationComponents = .init(),
     wiredMemoryTicket: WiredMemoryTicket? = nil,
-    tools: [[String: any Sendable]]? = nil
+    tools: [[String: any Sendable]]? = nil,
+    reasoningPrimedInside: Bool? = nil
 ) throws -> AsyncStream<Generation> {
     // Read the prompt before the iterator queues its prefill, which this would wait for.
-    let reasoningPrimedInside = promptPrimesReasoning(
+    let reasoningPrimedInside = reasoningPrimedInside ?? promptPrimesReasoning(
         input: input, modelConfiguration: context.configuration, tokenizer: context.tokenizer)
     if context.model.capabilities.contains(.blockDiffusion)
         || draftModel.capabilities.contains(.blockDiffusion)
@@ -3290,6 +3300,10 @@ public func generate(
 ///   - context: The model context (model must conform to ``MTPLanguageModel``).
 ///   - numMTPTokens: Number of tokens the MTP heads draft per speculation round (default: 1).
 ///   - wiredMemoryTicket: Optional wired memory ticket for policy-based coordination.
+///   - reasoningPrimedInside: Whether the rendered prompt already opened a reasoning block, when the
+///     caller knows. `nil` (the default) reads the end of `input`, which is wrong when `input` is only
+///     the part of the prompt that a restored KV cache did not cover, since the opening delimiter was
+///     in the part that is cached.
 /// - Returns: An `AsyncStream` that emits `Generation` values.
 /// - Throws: An error if the iterator initialization fails.
 public func generateMTP(
@@ -3299,15 +3313,17 @@ public func generateMTP(
     context: ModelContext,
     numMTPTokens: Int = 1,
     wiredMemoryTicket: WiredMemoryTicket? = nil,
-    tools: [[String: any Sendable]]? = nil
+    tools: [[String: any Sendable]]? = nil,
+    reasoningPrimedInside: Bool? = nil
 ) throws -> AsyncStream<Generation> {
     guard let mtpModel = context.model as? (any MTPLanguageModel) else {
         // Graceful fallback: model doesn't support MTP — use standard iterator
         return try generate(input: input, cache: cache, parameters: parameters, context: context,
-                            wiredMemoryTicket: wiredMemoryTicket, tools: tools)
+                            wiredMemoryTicket: wiredMemoryTicket, tools: tools,
+                            reasoningPrimedInside: reasoningPrimedInside)
     }
     // Read the prompt before the iterator queues its prefill, which this would wait for.
-    let reasoningPrimedInside = promptPrimesReasoning(
+    let reasoningPrimedInside = reasoningPrimedInside ?? promptPrimesReasoning(
         input: input, modelConfiguration: context.configuration, tokenizer: context.tokenizer)
     let iterator = try MTPTokenIterator(
         input: input,
@@ -3649,6 +3665,10 @@ public func generateTokens(
 ///   - components: optional behavioral components, e.g. a custom ``LogitProcessor``
 ///   - wiredMemoryTicket: optional wired memory ticket.
 ///   - tools: Optional tool schemas used to parse arguments and authorize function names.
+///   - reasoningPrimedInside: Whether the rendered prompt already opened a reasoning block, when the
+///     caller knows. `nil` (the default) reads the end of `input`, which is wrong when `input` is only
+///     the part of the prompt that a restored KV cache did not cover, since the opening delimiter was
+///     in the part that is cached.
 /// - Returns: an `AsyncStream<Generation>` yielding chunks and tool calls.
 /// - Throws: an error if the iterator initialization fails.
 public func generate(
@@ -3660,10 +3680,11 @@ public func generate(
     blockSize: Int = 4,
     components: GenerationComponents = .init(),
     wiredMemoryTicket: WiredMemoryTicket? = nil,
-    tools: [[String: any Sendable]]? = nil
+    tools: [[String: any Sendable]]? = nil,
+    reasoningPrimedInside: Bool? = nil
 ) throws -> AsyncStream<Generation> {
     // Read the prompt before the iterator queues its prefill, which this would wait for.
-    let reasoningPrimedInside = promptPrimesReasoning(
+    let reasoningPrimedInside = reasoningPrimedInside ?? promptPrimesReasoning(
         input: input, modelConfiguration: context.configuration, tokenizer: context.tokenizer)
     let iterator = try MTPSpeculativeTokenIterator(
         input: input,
