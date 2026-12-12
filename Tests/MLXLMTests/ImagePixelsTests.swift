@@ -121,13 +121,13 @@ private func untagged(png: Data) -> Data {
 }
 
 /// The sRGB profile under another maker's name, as cameras embed their own copy of it.
+/// CoreGraphics on macOS 15 reads such a copy as `sRGB` itself.
 private func vendorSRGB() throws -> CGColorSpace {
     var icc = [UInt8](try #require(sRGB.copyICCData()) as Data)
     icc.replaceSubrange(48 ..< 56, with: Array("TESTCOPY".utf8))
     // A zero profile ID means it is not computed.
     icc.replaceSubrange(84 ..< 100, with: repeatElement(0, count: 16))
     let space = try #require(CGColorSpace(iccData: Data(icc) as CFData))
-    try #require(!CFEqual(space, sRGB))
     return space
 }
 
@@ -731,10 +731,12 @@ private struct SplitMix64: RandomNumberGenerator {
         }
 
         // The same JPEG data, untagged and with a camera maker's copy of the sRGB profile.
-        let vendorJPEG = try encoded(source, in: vendorSRGB(), type: "public.jpeg")
+        let vendor = try vendorSRGB()
+        let vendorJPEG = try encoded(source, in: vendor, type: "public.jpeg")
         let vendorReader = try #require(CGImageSourceCreateWithData(vendorJPEG as CFData, nil))
         let space = CGImageSourceCreateImageAtIndex(vendorReader, 0, nil)?.colorSpace
-        #expect(space.map { !CFEqual($0, sRGB) } == true)
+        // Where CoreGraphics tells the copy apart, the file must still carry it.
+        #expect(space.map { CFEqual($0, sRGB) } == CFEqual(vendor, sRGB))
         let jpeg = try RGB8Image(encoded: encoded(source, in: sRGB, type: "public.jpeg"))
         #expect(try RGB8Image(encoded: vendorJPEG) == jpeg)
     }
