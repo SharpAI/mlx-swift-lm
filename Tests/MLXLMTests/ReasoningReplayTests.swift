@@ -162,6 +162,69 @@ struct ReasoningReplayTests {
         #expect(!events[firstForward...].contains(.decode(prompt)))
     }
 
+    // MARK: - The caller can say whether the prompt opened the block
+
+    /// What a generation reads out of the stream: thought and answer text.
+    private func collect(_ stream: AsyncStream<Generation>) async -> (reasoning: String, answer: String) {
+        var reasoning = "", answer = ""
+        for await event in stream {
+            switch event {
+            case .reasoning(let text): reasoning += text
+            case .chunk(let text, _): answer += text
+            default: break
+            }
+        }
+        return (reasoning, answer)
+    }
+
+    /// A caller that restored a KV cache passes only the uncached end of the prompt, so the
+    /// block's opening delimiter is not in `input` and the default read of `input` finds nothing.
+    private func slicedPromptContext(log: EventLog) -> ModelContext {
+        ModelContext(
+            configuration: ModelConfiguration(
+                id: "replay", eosTokenIds: [256], reasoningConfig: QwenReasoningProtocol.qwen3),
+            model: ScriptedModel(scripts: [bytes("plan</think>answer") + [256]], log: log),
+            processor: QwenLikeProcessor(generator: DefaultMessageGenerator(), log: log),
+            tokenizer: ByteTokenizer(log: log))
+    }
+
+    @Test("generate() takes whether the prompt opened a thought from the caller")
+    func generateTakesPrimingFromCaller() async throws {
+        let sliced = LMInput(tokens: MLXArray(bytes("\n")))
+        let parameters = GenerateParameters(maxTokens: 32, temperature: 0)
+
+        let told = try MLXLMCommon.generate(
+            input: sliced, parameters: parameters, context: slicedPromptContext(log: EventLog()),
+            reasoningPrimedInside: true)
+        let withTelling = await collect(told)
+        #expect(withTelling.reasoning == "plan")
+        #expect(withTelling.answer == "answer")
+
+        // Without it the end of `input` is read, and a lone newline opens nothing.
+        let guessed = try MLXLMCommon.generate(
+            input: sliced, parameters: parameters, context: slicedPromptContext(log: EventLog()))
+        let withoutTelling = await collect(guessed)
+        #expect(withoutTelling.reasoning.isEmpty)
+        #expect(withoutTelling.answer.contains("plan"))
+    }
+
+    @Test("Speculative generate() takes whether the prompt opened a thought from the caller")
+    func speculativeGenerateTakesPrimingFromCaller() async throws {
+        let log = EventLog()
+        let stream = try MLXLMCommon.generate(
+            input: LMInput(tokens: MLXArray(bytes("\n"))),
+            parameters: GenerateParameters(maxTokens: 32, temperature: 0),
+            context: slicedPromptContext(log: log),
+            draftModel: ScriptedModel(scripts: [bytes("plan</think>answer") + [256]], log: log),
+            numDraftTokens: 2, reasoningPrimedInside: true)
+        let result = await collect(stream)
+        // The scripted draft replays the first token, so compare what the thought contains
+        // rather than its exact text: the point is where it was routed.
+        #expect(result.reasoning.hasSuffix("plan"))
+        #expect(result.answer.contains("answer"))
+        #expect(!result.answer.contains("plan"))
+    }
+
     @Test("ChatSession decodes the prompt tail once per turn, before the prefill")
     func chatSessionDecodesPromptTailOnce() async throws {
         let log = EventLog()
