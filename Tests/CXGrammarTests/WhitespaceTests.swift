@@ -27,10 +27,11 @@ struct WhitespaceTests {
         vocabStrings[newlineTokenId] = "\n"
         vocabStrings[quoteTokenId] = "\""
 
-        let cStrings = vocabStrings.map { $0.utf8CString }
-        var vocabPtrs: [UnsafePointer<CChar>?] = cStrings.map { arr in
-            arr.withUnsafeBufferPointer { buf in buf.baseAddress }
-        }
+        // strdup gives pointers that stay valid until freed; a pointer taken out of
+        // withUnsafeBufferPointer does not, and release builds fail on it.
+        let cStrings = vocabStrings.map { strdup($0) }
+        defer { cStrings.forEach { free($0) } }
+        var vocabPtrs: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
         var info: OpaquePointer?
         let stopTokens: [Int32] = [Int32(eosId)]
         let tokenizerStatus: XGStatus = vocabPtrs.withUnsafeMutableBufferPointer { vocabBuf in
@@ -71,7 +72,6 @@ struct WhitespaceTests {
             #expect(newlineStatus == XG_ERR_INVALID_ARG, "a newline after `{` must be refused")
             #expect(xg_matcher_accept_token(matcher, Int32(quoteTokenId)) == XG_OK)
         }
-        _ = cStrings.count
     }
 
     // MARK: - Fixture loading
