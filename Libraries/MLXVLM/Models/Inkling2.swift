@@ -2017,23 +2017,29 @@ public final class Inkling2: Module, VLMModel, KVCacheDimensionProvider,
     ) throws -> PrepareResult {
         var tokens = input.text.tokens
         if tokens.ndim == 1 { tokens = tokens.expandedDimensions(axis: 0) }
-        let embeddings = try inputEmbeddings(tokens, image: input.image)
+        // Image features are spliced into the whole prompt's embeddings. Text embeds one
+        // chunk at a time, so a long prompt never holds all of its embeddings.
+        let spliced =
+            input.image?.frames == nil ? nil : try inputEmbeddings(tokens, image: input.image)
+        func embeddings(_ range: Range<Int>) -> MLXArray {
+            spliced?[0..., range, 0...] ?? languageModel.embed(tokens[0..., range])
+        }
 
         // A drafter reads the features of every prompt row.
         let visits = drafterVisits(state)
         var features = [MLXArray]()
-        let total = embeddings.dim(1)
+        let total = tokens.dim(1)
         let processed = try prefill.forEachChunk(
             total: total, defaultStepSize: Self.prefillStepSize
         ) { range in
             let output = languageModel.forward(
-                embeddings[0..., range, 0...], cache: cache,
+                embeddings(range), cache: cache,
                 outputRows: visits == nil ? 0 ..< 1 : nil, capturing: visits ?? [])
             if visits != nil { features.append(concatenated(output.captured, axis: -1)) }
             asyncEval(cache, features)
         }
         if processed > 0 { eval(cache) }
-        let remaining = embeddings[0..., processed..., 0...]
+        let remaining = embeddings(processed ..< total)
         let last = remaining.dim(1)
         let output = languageModel.forward(
             remaining, cache: cache, outputRows: visits == nil ? (last - 1) ..< last : nil,
@@ -2155,5 +2161,23 @@ extension Inkling2 {
     /// The vocabulary head before soft-capping, over the padded vocabulary.
     func vocabularyLogits(_ hidden: MLXArray) -> MLXArray {
         lmHead(hidden)
+    }
+}
+
+extension Inkling2: PreparedInputSplitting {
+
+    /// Keep the images whose placeholders fall in the suffix. The vision tower encodes
+    /// each image on its own, so dropping cached images leaves the rest unchanged.
+    /// Positions come from the cache offset, so the suffix continues where the cache ends.
+    public func splitPreparedInput(_ input: LMInput, droppingFirst prefixTokenCount: Int)
+        -> LMInput?
+    {
+        guard let vision = config.visionConfiguration else { return nil }
+        return QwenVL.splitPreparedInput(
+            input,
+            droppingFirst: prefixTokenCount,
+            imageTokenId: config.imageTokenId,
+            videoTokenId: nil,
+            mergeSize: vision.mergeSize)
     }
 }

@@ -163,8 +163,7 @@ let package = Package(
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXNN", package: "mlx-swift"),
             ],
-            path: "Libraries/MLXDecisions",
-            resources: [.copy("NOTICE_MLXDecisions.md")]
+            path: "Libraries/MLXDecisions"
         ),
         .target(
             name: "BenchmarkHelpers",
