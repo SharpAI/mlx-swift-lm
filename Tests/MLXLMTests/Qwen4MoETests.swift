@@ -550,9 +550,8 @@ final class Qwen4MoETests: XCTestCase {
         let models: [(String, any LanguageModel)] = [("vlm", vlm), ("llm", llm)]
         for (label, model) in models {
             for count in [1, 97, 300, 512, 513] {
-                let text = LMInput.Text(
-                    tokens: MLXArray((0 ..< count).map { Int32(200 + ($0 * 13 + 7) % 480) })
-                        .reshaped(1, count))
+                let ids: [Int32] = (0 ..< count).map { (i: Int) -> Int32 in Int32(200 + (i * 13 + 7) % 480) }
+                let text = LMInput.Text(tokens: MLXArray(ids).reshaped(1, count))
                 let a = try model.newCache(parameters: nil)
                 let b = try model.newCache(parameters: nil)
                 let expected = model(text, cache: a, state: nil).logits

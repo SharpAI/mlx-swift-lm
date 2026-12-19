@@ -1879,7 +1879,7 @@ public final class ChatSession {
                                 (kvCache.cache + (draftKVCache?.cache ?? []))
                                 .map(\.maxTrimCount).min() ?? 0
                             let (syncedMaxTrimCount, syncedCheckpointLength) =
-                                Self.coordinatedCacheLimits(
+                                ChatSession.coordinatedCacheLimits(
                                     stage: pipelineStage,
                                     maxTrimCount: localMaxTrimCount,
                                     checkpointLength: localCheckpoint?.tokens.count)
