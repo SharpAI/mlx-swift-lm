@@ -718,9 +718,7 @@ open class SwitchGLU: Module, @unchecked Sendable {
         // We must force sorting/flattening when SSD streaming is active to properly batch
         // expert kernel dispatches dynamically over contiguous arrays.
         let isSSDStreaming = ExpertStreamingConfig.shared.isEnabled
-        let doSort = shouldSortExpertRoutes(
-            routeCount: indices.size,
-            quantized: upProj is QuantizedSwitchLinear) || isSSDStreaming
+        let doSort = sortsRoutes(indices.size) || isSSDStreaming
 
         var idx = indices
         var inverseOrder = MLXArray()
@@ -1162,6 +1160,26 @@ open class SwitchGLU: Module, @unchecked Sendable {
                     && $0.bias == nil
             }
             && trainableParameters().flattened().isEmpty
+    }
+
+    /// The fewest routes this layer sorts by expert, or `nil` for the library's crossover.
+    package var minimumSortedRoutes: Int?
+
+    /// Whether this layer sorts `routeCount` routes by expert before projecting them.
+    package func sortsRoutes(_ routeCount: Int) -> Bool {
+        if let minimumSortedRoutes { return routeCount >= minimumSortedRoutes }
+        return shouldSortExpertRoutes(
+            routeCount: routeCount, quantized: upProj is QuantizedSwitchLinear)
+    }
+
+    /// The expert outputs in route-sorted order `[routes, 1, outputDims]` and the inverse order
+    /// that ``callAsFunction(_:_:)`` unsorts them with, or `nil` when it does not sort.
+    package func sortedExpertOutputs(_ x: MLXArray, _ indices: MLXArray) -> (
+        output: MLXArray, inverseOrder: MLXArray
+    )? {
+        let projected = projectExperts(x, indices)
+        guard let inverseOrder = projected.inverseOrder else { return nil }
+        return (projected.output, inverseOrder)
     }
 
     /// Project and combine selected experts, directly reducing sorted

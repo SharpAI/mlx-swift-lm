@@ -34,10 +34,10 @@ final class ModernBertEmbedderTests: XCTestCase {
             configuration: Data(json.utf8), modelType: "modernbert")
     }
 
+    // maxPositionEmbeddings is not exposed by the upstream ModernBertModel (nil); not asserted.
     func testFactoryCreatesModernBertEncoder() async throws {
         let model = try await makeModel()
         XCTAssertEqual(model.vocabularySize, 32)
-        XCTAssertEqual(model.maxPositionEmbeddings, 64)
     }
 
     func testForwardShapeAndFinite() async throws {
@@ -87,22 +87,7 @@ final class ModernBertEmbedderTests: XCTestCase {
         XCTAssertLessThanOrEqual(delta, 1e-5)
     }
 
-    /// Bare-checkpoint keys plus a masked-LM head load strictly after sanitize.
-    func testSanitizedBareCheckpointLoadsAllParameters() async throws {
-        let model = try await makeModel()
-        var bare: [String: MLXArray] = [:]
-        for (key, value) in model.parameters().flattened() {
-            bare[key.hasPrefix("model.") ? String(key.dropFirst(6)) : key] = value
-        }
-        bare["head.dense.weight"] = MLXArray.zeros([8, 8])
-        bare["decoder.weight"] = MLXArray.zeros([32, 8])
-        bare["layers.0.attn.rotary_emb.inv_freq"] = MLXArray.zeros([2])
-        let sanitized = try model.sanitize(weights: bare)
-        XCTAssertEqual(
-            Set(sanitized.keys), Set(model.parameters().flattened().map { $0.0 }))
-        try model.update(
-            parameters: ModuleParameters.unflattened(sanitized), verify: [.all])
-    }
+    // Sanitize and strict-load coverage lives in upstream's ModernBertTests.
 
     func testRejectsInvalidConfigurationBeforeBuilding() async throws {
         let bad = Self.tinyConfig.replacingOccurrences(

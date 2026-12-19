@@ -81,6 +81,19 @@ public final class DecisionModelFactory: Sendable {
             resolved: resolved, modelID: resolved.name, using: tokenizerLoader)
     }
 
+    /// Whether `directory` holds a decision checkpoint this factory loads.
+    ///
+    /// Reads `config.json` and, for ModernBERT, `decision_config.json` to select a model.
+    /// Loading also requires compatible weights and a tokenizer.
+    ///
+    /// - Parameter directory: Directory containing the model configuration.
+    /// - Returns: `false` when the configuration names no supported decision model.
+    /// - Throws: `ModelFactoryError` when `config.json` is missing or malformed, or when a
+    ///   ModernBERT `decision_config.json` is present but malformed.
+    public func supports(_ directory: URL) throws -> Bool {
+        try loadDescriptor(ResolvedModelConfiguration(directory: directory)).architecture != nil
+    }
+
     private func loadContainer(
         resolved: ResolvedModelConfiguration,
         modelID: String,
@@ -88,11 +101,22 @@ public final class DecisionModelFactory: Sendable {
     ) async throws -> DecisionContainer {
         let descriptor = try loadDescriptor(resolved)
         switch descriptor.architecture {
+        case .glide:
+            guard let config = descriptor.glide else {
+                throw DecisionError.unsupportedModel(descriptor.unsupportedMessage)
+            }
+            return try await loadDecisionModel(
+                resolved: resolved, modelID: modelID, using: tokenizerLoader
+            ) { try GLiDE(configurationData: $0, config: config) }
         case .d1:
             let (model, tokenizer) = try await loadD1(
                 resolved: resolved, modelID: modelID, tokenizerLoader: tokenizerLoader)
             return DecisionModelContainer(model: model, tokenizer: tokenizer)
                 .decisionContainer(modelID: modelID)
+        case .d1Omni:
+            return try await loadDecisionModel(
+                resolved: resolved, modelID: modelID, using: tokenizerLoader
+            ) { try D1Omni(configurationData: $0) }
         case nil:
             throw DecisionError.unsupportedModel(descriptor.unsupportedMessage)
         }
@@ -115,12 +139,54 @@ public final class DecisionModelFactory: Sendable {
         return (D1(base, imageSettings: processor.imageSettings), context.tokenizer)
     }
 
+    /// Load a decision model that has no generative counterpart: build it from `config.json`
+    /// with `create`, load its weights and tokenizer, and wrap it.
+    func loadDecisionModel(
+        resolved: ResolvedModelConfiguration,
+        modelID: String,
+        using tokenizerLoader: any TokenizerLoader,
+        create: (Data) throws -> any DecisionModel
+    ) async throws -> DecisionContainer {
+        let modelDirectory = resolved.modelDirectory
+        let configurationURL = modelDirectory.appending(component: "config.json")
+        let configData: Data
+        do {
+            configData = try Data(contentsOf: configurationURL)
+        } catch {
+            throw ModelFactoryError.configurationFileError(
+                configurationURL.lastPathComponent, resolved.name, error)
+        }
+
+        let baseConfig: BaseConfiguration
+        let model: any DecisionModel
+        do {
+            baseConfig = try JSONDecoder.json5().decode(BaseConfiguration.self, from: configData)
+            model = try create(configData)
+        } catch let error as DecodingError {
+            throw ModelFactoryError.configurationDecodingError(
+                configurationURL.lastPathComponent, resolved.name, error)
+        }
+
+        async let tokenizerTask = tokenizerLoader.load(from: resolved.tokenizerDirectory)
+        try await loadWeights(
+            modelDirectory: modelDirectory, model: model,
+            perLayerQuantization: baseConfig.perLayerQuantization,
+            weightFileSelection: resolved.weightFileSelection,
+            excludedComponents: resolved.excludedComponents,
+            embeddingStorage: resolved.embeddingStorage)
+        let tokenizer = try await tokenizerTask
+        try model.validate(tokenizer: tokenizer)
+        return DecisionModelContainer(model: model, tokenizer: tokenizer)
+            .decisionContainer(modelID: modelID)
+    }
+
     private func loadDescriptor(_ resolved: ResolvedModelConfiguration) throws
         -> DecisionDescriptor
     {
         let url = resolved.modelDirectory.appending(component: "config.json")
+        var descriptor: DecisionDescriptor
         do {
-            return try JSONDecoder.json5().decode(
+            descriptor = try JSONDecoder.json5().decode(
                 DecisionDescriptor.self, from: Data(contentsOf: url))
         } catch let error as DecodingError {
             throw ModelFactoryError.configurationDecodingError(
@@ -129,24 +195,46 @@ public final class DecisionModelFactory: Sendable {
             throw ModelFactoryError.configurationFileError(
                 url.lastPathComponent, resolved.name, error)
         }
+        if descriptor.modelType == "modernbert" {
+            let sidecar = resolved.modelDirectory.appending(component: "decision_config.json")
+            // Optional: a ModernBERT checkpoint without it is not a GLiDE decision model.
+            if let data = try? Data(contentsOf: sidecar) {
+                do {
+                    descriptor.glide = try JSONDecoder().decode(
+                        GLiDEConfiguration.self, from: data)
+                } catch let error as DecodingError {
+                    throw ModelFactoryError.configurationDecodingError(
+                        sidecar.lastPathComponent, resolved.name, error)
+                }
+            }
+        }
+        return descriptor
     }
 }
 
 enum DecisionArchitecture: Sendable, Equatable {
     /// LiquidAI d1: LFM2-VL weights with an answer-slot readout.
     case d1
+    /// LiquidAI d1-omni: a bidirectional trunk with a decision head.
+    case d1Omni
+    case glide
 }
 
-/// The `config.json` fields that select a decision architecture.
+/// The configuration fields that select a decision architecture.
 struct DecisionDescriptor: Decodable, Sendable {
     var modelType: String
     var autoModel: String?
+    var glide: GLiDEConfiguration?
 
-    /// The architecture to load, as mlx-vlm's `get_model_and_args` routes it.
+    /// The decision architecture to load.
     var architecture: DecisionArchitecture? {
         switch modelType {
         case "lfm2_vl", "lfm2-vl":
             autoModel?.hasSuffix("D1Model") == true ? .d1 : nil
+        case "modernbert":
+            glide?.supported == true ? .glide : nil
+        case "d1_omni":
+            .d1Omni
         default:
             nil
         }
