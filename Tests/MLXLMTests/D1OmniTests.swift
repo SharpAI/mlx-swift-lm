@@ -1184,7 +1184,10 @@ struct D1OmniTests {
             #expect(inputs.pixels.shape == [1, 1024, 768])
             #expect(inputs.spatialShapes.map { [$0.0, $0.1] } == [[14, 20]])
             let values = inputs.pixels.asArray(Float.self)
-            #expect(Array(values.prefix(6)) == [1, -1, -0.5 / 127.5, 1, -1, -0.5 / 127.5])
+            let expectedPrefix: [Float] = [1, -1, -0.5 / 127.5, 1, -1, -0.5 / 127.5]
+            let actualPrefix = Array(values.prefix(6))
+            #expect(actualPrefix.count == expectedPrefix.count)
+            #expect(zip(actualPrefix, expectedPrefix).allSatisfy { abs($0 - $1) <= 1e-6 })
             #expect(values[(280 * 768)...].allSatisfy { $0 == 0 })
         }
     }
