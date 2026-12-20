@@ -147,7 +147,7 @@ def registry_entries(root, path, enum_name, kind=None):
     """-> {model_type: configuration-type-name or None}"""
     src = open(os.path.join(root, path), encoding="utf8").read()
     start = src.index(f"enum {enum_name}")
-    m = re.search(r"\.init\(creators:\s*\[", src[start:])
+    m = re.search(r"\.init\(\s*creators:\s*\[", src[start:])
     body_start = start + m.end()
     depth, i = 1, body_start
     while depth:
@@ -155,7 +155,9 @@ def registry_entries(root, path, enum_name, kind=None):
         depth += (c == "[") - (c == "]")
         i += 1
     body = src[body_start:i - 1]
-    heads = list(re.finditer(r'^\s{8}"([A-Za-z0-9_.\-]+)"\s*:', body, re.M))
+    first = re.search(r'^([ \t]+)"[A-Za-z0-9_.\-]+"\s*:', body, re.M)
+    indent = re.escape(first.group(1)) if first else r"\s{8}"
+    heads = list(re.finditer(r'^' + indent + r'"([A-Za-z0-9_.\-]+)"\s*:', body, re.M))
     out = {}
     for n, h in enumerate(heads):
         end = heads[n + 1].start() if n + 1 < len(heads) else len(body)
