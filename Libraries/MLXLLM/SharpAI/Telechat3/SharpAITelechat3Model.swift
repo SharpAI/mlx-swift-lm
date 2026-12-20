@@ -10,8 +10,8 @@ import MLXLMCommon
 
 public final class SharpAITelechat3Model: LlamaModel {
 
-    public override init(_ args: LlamaConfiguration) {
-        super.init(args)
+    public init(_ args: LlamaConfiguration) {
+        super.init(args, pipeline: nil)
     }
 
     public override func sanitize(weights: [String: MLXArray]) -> [String: MLXArray] {

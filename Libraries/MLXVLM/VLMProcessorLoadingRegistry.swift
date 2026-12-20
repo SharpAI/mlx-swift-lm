@@ -84,6 +84,9 @@ public final class VLMProcessorLoadingRegistry: @unchecked Sendable {
             "mistral3": "Mistral3Processor",
             "gemma4_unified": "Gemma4UnifiedProcessor",
             "diffusion_gemma": "DiffusionGemma4Processor",
+            // The Qwen4 processor is the Qwen3-VL one; mlx-community conversions omit it.
+            "qwen4_exp": "Qwen3VLProcessor",
+            "qwen4_moe": "Qwen3VLProcessor",
         ]),
         // SharpAI: SL-51 cosmos3_omni reuses the upstream Qwen3-VL processor.
         // UNVERIFIED: the processor_class of the real nvidia/Cosmos3-Nano checkpoint is unconfirmed.

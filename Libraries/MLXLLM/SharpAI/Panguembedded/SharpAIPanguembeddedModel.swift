@@ -11,7 +11,7 @@ import MLXLMCommon
 public final class SharpAIPanguembeddedModel: LlamaModel {
 
     public init(_ configuration: SharpAIPanguembeddedConfiguration) {
-        super.init(configuration.llamaConfiguration)
+        super.init(configuration.llamaConfiguration, pipeline: nil)
     }
 
     /// Adds `lm_head.*` from `model.embed_tokens.*` when an untied checkpoint omits it.
