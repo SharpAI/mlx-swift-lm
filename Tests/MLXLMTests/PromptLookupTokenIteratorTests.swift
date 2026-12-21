@@ -723,7 +723,7 @@ struct PromptLookupTokenIteratorTests {
         var info: GenerateCompletionInfo?
         for try await item in lookup.streamDetails(to: "0123") {
             switch item {
-            case .chunk(let text): actual += text
+            case .chunk(let text, _): actual += text
             case .info(let completion): info = completion
             default: break
             }
