@@ -119,6 +119,10 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
     public private(set) var lastLogProbabilities: DeferredTokenLogProbabilities?
     public var evictedTokenCount: Int { base.evictedTokenCount }
     public var reasoningTokenCount: Int? { base.reasoningTokenCount }
+    // Fork-only `TokenIteratorProtocol` requirements (the upstream protocol has none of these).
+    public let streamingError: SSDStreamingError? = nil
+    public var acceptedDraftTokens: Int { telemetry.acceptedDraftTokenCount }
+    public var totalDraftTokens: Int { telemetry.draftTokenCount }
     /// Ordinary decode steps, including lookup misses and unsupported cache topologies.
     public private(set) var fallbackTokenCount = 0
     /// Lookups that produced no usable continuation.
