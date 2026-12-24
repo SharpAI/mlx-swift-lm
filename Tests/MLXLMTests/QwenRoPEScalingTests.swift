@@ -83,8 +83,9 @@ struct QwenRoPEScalingTests {
     }
 
     /// Outputs of mlx-lm's `initialize_rope` (mlx 0.33.0) for the input in `matchesMlxLm` at the
-    /// given position: head dimension 8, base 10000, `max_position_embeddings` 32768. Angles at
-    /// position 40000 are only good to about 3e-4 in float32.
+    /// given position: head dimension 8, base 10000, `max_position_embeddings` 32768. Float32 has
+    /// a spacing of 2^-8 (about 3.9e-3) for angles near 4e4 radians, so the position-40000 case
+    /// cannot be guaranteed to 1e-3 and is checked with a looser absolute tolerance (5e-3).
     private static let reference: [(String, Int, [Float])] = [
         (
             "", 5,
@@ -142,11 +143,13 @@ struct QwenRoPEScalingTests {
             0.37 * MLXArray((0 ..< 24).map { Float($0) }, [1, 1, 3, Self.headDim]))
         for (scaling, offset, values) in Self.reference {
             let expected = MLXArray(values, [1, 1, 3, Self.headDim])
+            let atol: Double = offset > 32768 ? 5e-3 : 1e-3
             for make in [qwen2Rope, qwen3MoERope] {
                 let rope = try make(scaling)
                 let actual = rope(x, offset: offset)
-                let close = allClose(actual, expected, rtol: 1e-3, atol: 1e-3).item(Bool.self)
-                #expect(close, "scaling \(scaling) at position \(offset)")
+                let close = allClose(actual, expected, rtol: 1e-3, atol: atol).item(Bool.self)
+                let maxDiff = abs(actual - expected).max().item(Float.self)
+                #expect(close, "scaling \(scaling) at position \(offset): max abs diff \(maxDiff)")
             }
         }
     }
