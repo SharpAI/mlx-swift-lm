@@ -28,6 +28,10 @@ private final class LookupHistoryModel: Module, LanguageModel, KVCacheDimensionP
     private(set) var forwardWidths = [Int]()
     /// Start position, width, and whether the first cache was compressed, for each forward.
     private(set) var forwards = [(start: Int, width: Int, compressed: Bool)]()
+    /// Index of the forward that records an SSD pread failure, if any.
+    var failingForward: Int?
+    /// Forward index of each call that goes through `nextTokenLogits`, which is the replay pass.
+    private(set) var replayForwardIndices = [Int]()
 
     init(
         prefillStyle: PrefillStyle = .tokens, contextSensitive: Bool = true,
@@ -68,6 +72,13 @@ private final class LookupHistoryModel: Module, LanguageModel, KVCacheDimensionP
         }
     }
 
+    func nextTokenLogits(
+        _ input: LMInput.Text, cache: [KVCache]?, state: LMOutput.State?
+    ) -> LMOutput {
+        replayForwardIndices.append(forwards.count)
+        return callAsFunction(input, cache: cache, state: state)
+    }
+
     func callAsFunction(_ inputs: MLXArray, cache: [KVCache]?) -> MLXArray {
         callAsFunction(.init(tokens: inputs), cache: cache, state: nil).logits
     }
@@ -77,6 +88,14 @@ private final class LookupHistoryModel: Module, LanguageModel, KVCacheDimensionP
     ) -> LMOutput {
         let tokens = input.tokens.asArray(Int.self)
         let base = cache?.first?.offset ?? 0
+        let failed = forwards.count == failingForward
+        if failed {
+            // Record the failure as SSD expert streaming does: ThreadSafeError captures the
+            // pread error, and check() posts it to the latch active for this call.
+            let reader = ThreadSafeError()
+            reader.catchError { throw LookupTestPreadError() }
+            reader.check()
+        }
         forwardWidths.append(tokens.count)
         forwards.append((base, tokens.count, cache?.first is QuantizedKVCache))
         let positions = Array(base ..< base + tokens.count)
@@ -127,12 +146,16 @@ private final class LookupHistoryModel: Module, LanguageModel, KVCacheDimensionP
             let prediction =
                 contextSensitive && position % 9 >= 6
                 ? (context + 1) % 8 : (token + 1) % 8
-            let biased = (prediction + (state?[lookupTestBias] ?? 0)) % 8
+            // A failed pass yields a fixed wrong token, so emitting from it would break the
+            // prefix check.
+            let biased = failed ? 7 : (prediction + (state?[lookupTestBias] ?? 0)) % 8
             logits[index * 8 + biased] = softLogits ? 1 : 100
         }
         return LMOutput(logits: MLXArray(logits, [1, tokens.count, 8]), state: state)
     }
 }
+
+private struct LookupTestPreadError: Error {}
 
 private func lookupConfiguration(maxDraftTokens: Int = 4) -> PromptLookupConfiguration {
     PromptLookupConfiguration(
@@ -744,6 +767,118 @@ struct PromptLookupTokenIteratorTests {
                 cache: [cache], parameters: GenerateParameters(), configuration: configuration)
         }
         #expect(cache.offset == 0)
+    }
+
+    /// A failure in the verification pass emits nothing from that pass, closes the round or
+    /// checkpoint without committing it, and makes every later `next()` return nil.
+    @Test(arguments: [false, true])
+    func ssdFailureInVerifyEmitsNothingFromThatPass(recurrent: Bool) throws {
+        let prompt = Array(repeating: Array(0 ..< 8), count: 3).flatMap { $0 }
+        // Forward 0 is the prefill, which throws from the iterator's initializer.
+        let model = LookupHistoryModel(recurrent: recurrent)
+        model.failingForward = 1
+        var lookup = try PromptLookupTokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)), model: model,
+            parameters: GenerateParameters(maxTokens: 32, temperature: 0),
+            configuration: lookupConfiguration())
+        #expect(lookupDrain(&lookup).isEmpty)
+        #expect(lookup.streamingError != nil)
+        #expect(lookup.speculativeDecodingTelemetry?.roundCount == 0)
+        #expect(model.forwards.count == 2)
+        #expect(lookup.next() == nil)
+        lookup.finish()
+        #expect(model.forwards.count == 2)
+    }
+
+    /// Fails the replay pass of a rejected recurrent prefix, found by a probe run, and checks that
+    /// the failing `next()` emits nothing from that round.
+    @Test func ssdFailureInReplayPassEmitsNothingFromThatRound() throws {
+        let prompt = Array(repeating: Array(0 ..< 8), count: 3).flatMap { $0 }
+        let parameters = GenerateParameters(maxTokens: 32, temperature: 0)
+        var plain = try TokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)),
+            model: LookupHistoryModel(recurrent: true), parameters: parameters)
+        let expected = lookupDrain(&plain)
+
+        // The probe finds which forward is the replay: the model's nextTokenLogits calls.
+        let probe = LookupHistoryModel(recurrent: true)
+        var probeLookup = try PromptLookupTokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)), model: probe, parameters: parameters,
+            configuration: lookupConfiguration())
+        #expect(lookupDrain(&probeLookup) == expected)
+        // The prefill is forward 0 and also goes through nextTokenLogits, so the first replay
+        // call after it is the replay pass of a rejected prefix.
+        let replayForward = try #require(probe.replayForwardIndices.dropFirst().first)
+        #expect(replayForward > 0)
+
+        let model = LookupHistoryModel(recurrent: true)
+        model.failingForward = replayForward
+        var lookup = try PromptLookupTokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)), model: model, parameters: parameters,
+            configuration: lookupConfiguration())
+        var emitted = [Int]()
+        while true {
+            let before = lookup.tokenCount
+            let result = lookup.next()
+            if lookup.streamingError != nil {
+                // The call that hit the replay failure: it must return nil and count nothing.
+                #expect(result == nil)
+                #expect(lookup.tokenCount == before)
+                break
+            }
+            guard let token = result else { break }
+            emitted.append(token)
+        }
+        #expect(lookup.streamingError != nil)
+        #expect(lookup.tokenCount == emitted.count)
+        #expect(emitted == Array(expected.prefix(emitted.count)))
+        #expect(emitted.count < expected.count)
+        #expect(lookup.next() == nil)
+        #expect(model.forwards.count == replayForward + 1)
+        // The failing forward was a replay call, not a verification pass.
+        #expect(model.replayForwardIndices.last == replayForward)
+        lookup.finish()
+    }
+
+    /// The wrapped iterator's fallback step records its failure on the outer iterator.
+    @Test func ssdFailureInFallbackStepIsVisibleThroughTheWrapper() throws {
+        let model = LookupHistoryModel()
+        model.failingForward = 1
+        var lookup = try PromptLookupTokenIterator(
+            input: LMInput(tokens: MLXArray(Array(0 ..< 8))), model: model,
+            parameters: GenerateParameters(maxTokens: 1, temperature: 0),
+            configuration: lookupConfiguration())
+        #expect(lookup.next() == nil)
+        #expect(lookup.streamingError != nil)
+        #expect(lookup.next() == nil)
+    }
+
+    /// Fails each forward in turn, covering verification, replay of a rejected recurrent
+    /// prefix, and fallback steps. Output stops at the failure, and nothing after it is emitted.
+    @Test(arguments: [false, true], Array(1 ..< 13))
+    func ssdFailureAtAnyForwardStopsGeneration(recurrent: Bool, failingForward: Int) throws {
+        let prompt = Array(repeating: Array(0 ..< 8), count: 3).flatMap { $0 }
+        let parameters = GenerateParameters(maxTokens: 32, temperature: 0)
+        var plain = try TokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)),
+            model: LookupHistoryModel(recurrent: recurrent), parameters: parameters)
+        let expected = lookupDrain(&plain)
+
+        let model = LookupHistoryModel(recurrent: recurrent)
+        model.failingForward = failingForward
+        var lookup = try PromptLookupTokenIterator(
+            input: LMInput(tokens: MLXArray(prompt)), model: model, parameters: parameters,
+            configuration: lookupConfiguration())
+        let emitted = lookupDrain(&lookup)
+        #expect(emitted == Array(expected.prefix(emitted.count)))
+        if model.forwards.count > failingForward {
+            #expect(lookup.streamingError != nil)
+            #expect(emitted.count < expected.count)
+        } else {
+            #expect(lookup.streamingError == nil)
+            #expect(emitted == expected)
+        }
+        lookup.finish()
     }
 }
 

@@ -120,7 +120,12 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
     public var evictedTokenCount: Int { base.evictedTokenCount }
     public var reasoningTokenCount: Int? { base.reasoningTokenCount }
     // Fork-only `TokenIteratorProtocol` requirements (the upstream protocol has none of these).
-    public let streamingError: SSDStreamingError? = nil
+    /// The first SSD streaming failure of this iterator's own passes, or of the wrapped
+    /// fallback iterator's steps.
+    public var streamingError: SSDStreamingError? { failure ?? base.streamingError }
+    /// Collects pread failures from this iterator's verification and replay passes.
+    private let ssdErrorLatch = SSDStreamingErrorLatch()
+    private var failure: SSDStreamingError?
     public var acceptedDraftTokens: Int { telemetry.acceptedDraftTokenCount }
     public var totalDraftTokens: Int { telemetry.draftTokenCount }
     /// Ordinary decode steps, including lookup misses and unsupported cache topologies.
@@ -199,7 +204,7 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
     }
 
     public mutating func next() -> Int? {
-        guard !finished else { return nil }
+        guard !finished, streamingError == nil else { return nil }
         guard maxTokens.map({ tokenCount < $0 }) ?? true else {
             finish()
             return nil
@@ -304,9 +309,24 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
         let result: LMOutput
         switch pass {
         case .staged(let round):
-            result = base.model(input[text: .newAxis], cache: round.caches, state: base.state)
-        case .replayed:
-            result = base.model(input[text: .newAxis], cache: cache, state: base.state)
+            result = SSDStreamingErrorLatch.withActive(ssdErrorLatch) {
+                base.model(input[text: .newAxis], cache: round.caches, state: base.state)
+            }
+            if let error = ssdErrorLatch.consume() {
+                // Close the round without keeping any of its writes.
+                _ = cacheStorage.commit(round, retaining: 0)
+                fail(error)
+                return
+            }
+        case .replayed(let checkpoint, _):
+            result = SSDStreamingErrorLatch.withActive(ssdErrorLatch) {
+                base.model(input[text: .newAxis], cache: cache, state: base.state)
+            }
+            if let error = ssdErrorLatch.consume() {
+                _ = cacheStorage.restore(checkpoint)
+                fail(error)
+                return
+            }
             cacheStorage.commitProcessedTokens(proposal.count + 1)
         }
         base.state = result.state
@@ -361,7 +381,7 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
             pending.append(correction)
             pendingProbabilities.append(base.deferredLogProbabilities)
             lookup?.index.append(correction)
-            let output = replay(pending[...], from: checkpoint, state: state)
+            guard let output = replay(pending[...], from: checkpoint, state: state) else { return }
             base.y = .init(tokens: base.convertToToken(logits: output.logits))
             knownToken = nil
             rewind = .replay(checkpoint, pending, state)
@@ -416,7 +436,8 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
         guard !finished else { return }
         finished = true
         let lookahead = committedPending - Swift.min(pendingIndex, committedPending)
-        if lookahead > 0 {
+        // After a failed pass the cache is not a state to rewind, and a replay would call the model.
+        if lookahead > 0, streamingError == nil {
             switch rewind {
             case .trim:
                 cacheStorage.trim(lookahead)
@@ -436,20 +457,38 @@ public struct PromptLookupTokenIterator: TokenIteratorProtocol {
     /// Returns the cache to `checkpoint` and runs `tokens` through the model again, so that
     /// recurrent state holds them and nothing the target rejected after them.
     ///
-    /// - Returns: The logits after the last token. Unread logits cost nothing, as MLX evaluates
-    ///   only what is read.
+    /// - Returns: The logits after the last token, or `nil` when an SSD pread failed during the
+    ///   replay. After a failure the cache is back at `checkpoint`, and nothing from the replay
+    ///   is committed. Unread logits cost nothing, as MLX evaluates only what is read.
     @discardableResult
     private mutating func replay(
         _ tokens: ArraySlice<Int>, from checkpoint: KVCacheStorage.Checkpoint,
         state: LMOutput.State?
-    ) -> LMOutput {
+    ) -> LMOutput? {
         let restored = cacheStorage.restore(checkpoint)
         precondition(restored, "a verification checkpoint must restore the cache it saved")
         let input = LMInput.Text(tokens: MLXArray(Array(tokens)))
-        let output = base.model.nextTokenLogits(input[text: .newAxis], cache: cache, state: state)
+        let output = SSDStreamingErrorLatch.withActive(ssdErrorLatch) {
+            base.model.nextTokenLogits(input[text: .newAxis], cache: cache, state: state)
+        }
+        if let error = ssdErrorLatch.consume() {
+            _ = cacheStorage.restore(checkpoint)
+            fail(error)
+            return nil
+        }
         cacheStorage.commitProcessedTokens(tokens.count)
         base.state = output.state
         return output
+    }
+
+    /// Records the failure and drops the tokens the failed pass staged, so that no token from
+    /// that pass is returned. The cache is already back at a state that excludes them.
+    private mutating func fail(_ error: Error) {
+        failure = error as? SSDStreamingError ?? SSDStreamingError(underlyingError: error)
+        pending.removeAll(keepingCapacity: true)
+        pendingProbabilities.removeAll(keepingCapacity: true)
+        pendingIndex = 0
+        committedPending = 0
     }
 
     public mutating func recordEmittedToken(_ token: Int) {
