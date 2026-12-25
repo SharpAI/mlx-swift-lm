@@ -104,17 +104,38 @@ import Testing
                     ("tool", imageText + text(" y")), ("user", text("C")),
                 ]))
 
-        // Typed by the user, it still needs its image.
+        // Typed in a user message with no images, nothing binds to it, so it is text too.
         let typed = UserInput(chat: [.user("A <image>"), .assistant("<image>"), .user("C")])
-        await #expect(
-            throws: VLMError.processing("The prompt has 1 image placeholders but no images")
-        ) {
-            _ = try await processor().prepare(input: typed)
-        }
+        let typedIds = try await processor().prepare(input: typed).text.tokens.asArray(Int.self)
+        #expect(
+            typedIds
+                == chat([
+                    ("user", text("A ") + imageText), ("assistant", imageText),
+                    ("user", text("C")),
+                ]))
         // Next to an image, it is a second placeholder for one image.
         await #expect(throws: VLMError.self) {
             _ = try await processor().prepare(
                 input: UserInput(prompt: "Hi <image>", images: [image]))
+        }
+    }
+
+    @Test func typedImageTextWithNoImagesIsText() async throws {
+        // A plain prompt holding `<image>` has no image to bind to, so it is text.
+        let prepared = try await processor().prepare(input: UserInput(prompt: "<image>"))
+        #expect(prepared.image == nil)
+        #expect(prepared.text.tokens.asArray(Int.self) == chat([("user", imageText)]))
+    }
+
+    @Test func structuralImagePartWithNoImagesThrows() async throws {
+        // The template writes `<image>` for an image part, and no typed text is swapped, so the
+        // placeholder has no image and still throws.
+        let parts: [[String: String]] = [["type": "image"]]
+        let input = UserInput(messages: [["role": "user", "content": parts]])
+        await #expect(
+            throws: VLMError.processing("The prompt has 1 image placeholders but no images")
+        ) {
+            _ = try await processor().prepare(input: input)
         }
     }
 
