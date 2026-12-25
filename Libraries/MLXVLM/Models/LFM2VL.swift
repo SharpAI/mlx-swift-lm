@@ -374,7 +374,8 @@ package final class PixelUnshuffleBlock: Module, UnaryLayer {
 ///
 /// An image that cannot be decoded or does not fit the vision tower throws
 /// `VLMError.imageProcessingFailure`. A count of `<image>` that does not match the images throws
-/// `VLMError.processing`, except that extra `<image>` outside user messages are read as text. A
+/// `VLMError.processing`, except that a typed `<image>` with no image to bind to is read as text:
+/// extra ones outside user messages, and any in a user message when there are no images. A
 /// video also throws.
 public struct LFM2VLProcessor: UserInputProcessor {
     private let config: LFM2VLProcessorConfiguration
@@ -457,9 +458,11 @@ public struct LFM2VLProcessor: UserInputProcessor {
         return OrientedImage(image.resized(width: width, height: height, filter: filter))
     }
 
-    /// The chat template's token ids. When the prompt has more `<image>` than images, those
-    /// typed in system, assistant and tool messages or in tool specs are written as text
-    /// tokens, so a reply that holds `<image>` does not break the turns after it.
+    /// The chat template's token ids. When the prompt has more `<image>` than images, the typed
+    /// ones are written as text tokens: those in system, assistant and tool messages or in tool
+    /// specs always, so a reply that holds `<image>` does not break the turns after it, and those
+    /// in user messages only when there are images, since with no images nothing can bind to
+    /// them. Image parts written by the template are left alone.
     private func promptTokens(messages: [MLXLMCommon.Message], input: UserInput) throws -> [Int] {
         func render(_ messages: [MLXLMCommon.Message], tools: [ToolSpec]?) throws -> [Int] {
             try tokenizer.applyChatTemplate(
@@ -490,8 +493,12 @@ public struct LFM2VLProcessor: UserInputProcessor {
             default: return value
             }
         }
+        // A typed placeholder in a user message binds to an image when there is one. With no
+        // images, nothing can bind to it, so it is read as text too.
+        let keepUserMessages = !input.images.isEmpty
         let swapped = messages.map { (message: MLXLMCommon.Message) -> MLXLMCommon.Message in
-            message["role"] as? String == "user" ? message : message.mapValues(swappedValue)
+            keepUserMessages && message["role"] as? String == "user"
+                ? message : message.mapValues(swappedValue)
         }
         let swappedTools = input.tools?.map { (tool: ToolSpec) -> ToolSpec in
             tool.mapValues(swappedValue)
