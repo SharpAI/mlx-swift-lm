@@ -10,6 +10,22 @@ final class SharpAIMinicpmv47RegistrationTests: XCTestCase {
 
     func testCreatorIsRegisteredForModelType() {
         XCTAssertNotNil(SharpAIMinicpmv47Overlay.creators["minicpmv4_7"])
+        XCTAssertNotNil(SharpAIVLMModelOverlays.processors[SharpAIMinicpmv47Overlay.processorType])
+    }
+
+    func testProcessorResolverSuppliesTheCheckpointProcessorType() throws {
+        let context = VLMProcessorLoadingContext(
+            modelId: "local", modelType: "minicpmv4_7", configurationData: Data("{}".utf8))
+        let registry = VLMProcessorLoadingRegistry.shared
+        XCTAssertEqual(
+            try registry.processorType(for: context, declaredProcessorType: nil),
+            SharpAIMinicpmv47Overlay.processorType)
+        XCTAssertEqual(
+            try registry.processorType(for: context, declaredProcessorType: "UnknownProcessor"),
+            SharpAIMinicpmv47Overlay.processorType)
+        XCTAssertEqual(
+            try registry.fallbackProcessorConfiguration(for: context)?.processorType,
+            SharpAIMinicpmv47Overlay.processorType)
     }
 
     func testValidConfigBuildsModel() throws {
@@ -38,6 +54,53 @@ final class SharpAIMinicpmv47RegistrationTests: XCTestCase {
         }
 
         XCTAssertThrowsError(try creator(Data("{ \"model_type\": \"\" }".utf8)))
+    }
+
+    func testProcessorConfigurationMergesBothCheckpointFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minicpmv47-config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data(#"{"image_mean":[0.5,0.5,0.5],"max_slice_nums":4}"#.utf8)
+            .write(to: directory.appendingPathComponent("preprocessor_config.json"))
+        try Data(
+            #"{"processor_class":"MiniCPMV4_7Processor","image_processor":{"max_slice_nums":9,"patch_size":14,"scale_resolution":448,"slice_mode":true,"use_image_id":true,"image_std":[0.5,0.5,0.5]}}"#
+                .utf8
+        )
+        .write(to: directory.appendingPathComponent("processor_config.json"))
+
+        let context = VLMProcessorLoadingContext(
+            modelId: "local", modelType: "minicpmv4_7",
+            configurationData: Data(#"{"downsample_mode":"4x"}"#.utf8))
+        let resolved = try await resolveProcessorConfiguration(
+            from: directory, context: context, registry: .shared)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: resolved.data) as? [String: Any])
+        XCTAssertEqual(object["processor_class"] as? String, "MiniCPMV4_7Processor")
+        XCTAssertEqual(object["max_slice_nums"] as? Int, 9)
+        XCTAssertEqual(object["patch_size"] as? Int, 14)
+        XCTAssertEqual(object["downsample_mode"] as? String, "4x")
+        XCTAssertEqual(object["image_mean"] as? [Double], [0.5, 0.5, 0.5])
+    }
+
+    func testProcessorConfigurationUsesProcessorFileWhenPreprocessorIsMissing() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("minicpmv47-config-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let processor =
+            #"{"processor_class":"MiniCPMV4_7Processor","image_processor":{"max_slice_nums":9,"patch_size":14,"scale_resolution":448,"slice_mode":true,"use_image_id":true,"downsample_mode":"16x","image_mean":[0.5,0.5,0.5],"image_std":[0.5,0.5,0.5]}}"#
+        try Data(processor.utf8).write(
+            to: directory.appendingPathComponent("processor_config.json"))
+
+        let context = VLMProcessorLoadingContext(
+            modelId: "local", modelType: "minicpmv4_7", configurationData: Data("{}".utf8))
+        let resolved = try await resolveProcessorConfiguration(
+            from: directory, context: context, registry: .shared)
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: resolved.data) as? [String: Any])
+        XCTAssertEqual(object["downsample_mode"] as? String, "16x")
+        XCTAssertEqual(object["max_slice_nums"] as? Int, 9)
     }
 
     /// Formerly skipped. The model class now exists, so this runs a real tiny forward pass.

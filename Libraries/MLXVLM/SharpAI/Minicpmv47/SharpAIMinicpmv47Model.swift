@@ -7,9 +7,8 @@
 // video features replace the placeholder tokens in the embedding sequence. Prompt positions are canvas
 // M-RoPE when the prompt has image or video crops, and sequential otherwise.
 //
-// Input convention: `LMInput.image` / `LMInput.video` pixels are `(slices, H, W, 3)` channels-last with
-// every slice on one grid. The first slice of a frame is its thumbnail and the rest are detail slices,
-// in prompt order. The slice processor is not written here, so the caller builds the crops and markers.
+// Input convention: packed `pixels` use one shared height of `patchSize` and concatenate each crop's
+// raster patches across width. `frames` supplies one patch grid per crop.
 // UNVERIFIED: logits have not been compared with the HF reference. The canvas port is covered only by
 // hand-computed position tests.
 
@@ -35,6 +34,7 @@ public class SharpAIMinicpmv47: Module, VLMModel {
     static let ropeDeltaKey = LMOutput.Key<MLXArray>("minicpmv47.ropeDelta")
 
     public var vocabularySize: Int { textConfig.vocabularySize }
+    public var reasoningConfig: ReasoningConfig? { QwenReasoningProtocol.tagged }
 
     /// UNVERIFIED: returns the whole backbone. The Qwen35 `layers` property is fileprivate,
     /// so the per-layer LoRA targets cannot be reached from this file.
@@ -111,13 +111,21 @@ public class SharpAIMinicpmv47: Module, VLMModel {
         try languageModel.makeCache(parameters: parameters)
     }
 
+    public func prepare() throws {
+        try languageModel.prepare()
+    }
+
     /// Encodes one slice `(H, W, 3)` into `(tokens, llmDim)`.
     func encodeSlice(_ slice: MLXArray) throws -> MLXArray {
         let patchSize = visionConfig.patchSize
+        guard slice.ndim == 3, slice.dim(0) > 0, slice.dim(1) > 0,
+            slice.dim(2) == visionConfig.numChannels
+        else {
+            throw SharpAIMinicpmv47Error.invalidPixelShape(slice.shape)
+        }
         let pixelHeight = slice.dim(0)
         let pixelWidth = slice.dim(1)
-        guard slice.ndim == 3, slice.dim(2) == visionConfig.numChannels,
-            pixelHeight % patchSize == 0, pixelWidth % patchSize == 0
+        guard pixelHeight % patchSize == 0, pixelWidth % patchSize == 0
         else {
             throw SharpAIMinicpmv47Error.invalidPixelShape(slice.shape)
         }
@@ -161,9 +169,41 @@ public class SharpAIMinicpmv47: Module, VLMModel {
         return try merger(hidden[0], height: gridHeight, width: gridWidth)
     }
 
-    /// Encodes `(slices, Hpx, Wpx, 3)` and concatenates the token rows of every slice.
-    func encodeSlices(_ pixels: MLXArray) throws -> MLXArray {
-        guard pixels.ndim == 4, pixels.dim(-1) == visionConfig.numChannels else {
+    /// Encodes a packed processor tensor using its per-crop grids.
+    func encodeSlices(_ pixels: MLXArray, frames: [THW]? = nil) throws -> MLXArray {
+        if let frames {
+            let patchSize = visionConfig.patchSize
+            let expectedWidth = frames.reduce(0) { $0 + $1.product * patchSize }
+            guard pixels.ndim == 4, pixels.dim(0) == 1, pixels.dim(1) == patchSize,
+                pixels.dim(2) == expectedWidth, pixels.dim(3) == visionConfig.numChannels,
+                !frames.isEmpty, frames.allSatisfy({ $0.t == 1 && $0.h > 0 && $0.w > 0 })
+            else {
+                throw SharpAIMinicpmv47Error.invalidPixelShape(pixels.shape)
+            }
+            var outputs = [MLXArray]()
+            var column = 0
+            for frame in frames {
+                let cropWidth = frame.product * patchSize
+                let patches = pixels[0, 0..., column ..< column + cropWidth, 0...]
+                // Packed order is patch-row, raster-patch, patch-column, channel.
+                let crop = patches.reshaped(
+                    patchSize, frame.h * frame.w, patchSize, visionConfig.numChannels
+                )
+                .transposed(1, 0, 2, 3)
+                .reshaped(
+                    frame.h, frame.w, patchSize, patchSize, visionConfig.numChannels
+                )
+                .transposed(0, 2, 1, 3, 4)
+                .reshaped(
+                    frame.h * patchSize, frame.w * patchSize, visionConfig.numChannels)
+                outputs.append(try encodeSlice(crop))
+                column += cropWidth
+            }
+            return concatenated(outputs, axis: 0)
+        }
+        guard pixels.ndim == 4, pixels.dim(0) > 0,
+            pixels.dim(-1) == visionConfig.numChannels
+        else {
             throw SharpAIMinicpmv47Error.invalidPixelShape(pixels.shape)
         }
         var outputs = [MLXArray]()
@@ -175,11 +215,10 @@ public class SharpAIMinicpmv47: Module, VLMModel {
 
     /// Replaces the `tokenId` placeholders in `embeddings` with features, in order.
     private func mergeFeatures(
-        _ embeddings: MLXArray, tokens: MLXArray, pixels: MLXArray, tokenId: Int
+        _ embeddings: MLXArray, tokenIds: [Int], pixels: MLXArray, frames: [THW]?, tokenId: Int
     ) throws -> MLXArray {
-        let features = try encodeSlices(pixels).asType(embeddings.dtype)
-        let ids = tokens.flattened().asArray(Int.self)
-        let positions = ids.enumerated().compactMap { $1 == tokenId ? $0 : nil }
+        let features = try encodeSlices(pixels, frames: frames).asType(embeddings.dtype)
+        let positions = tokenIds.enumerated().compactMap { $1 == tokenId ? $0 : nil }
         guard positions.count == features.dim(0) else {
             throw SharpAIMinicpmv47Error.placeholderMismatch(
                 expected: positions.count, actual: features.dim(0))
@@ -204,8 +243,9 @@ public class SharpAIMinicpmv47: Module, VLMModel {
     }
 
     /// Patch grids `(h, w)` of every crop in `pixels`, one per slice.
-    private func crops(_ pixels: MLXArray?) -> [(Int, Int)] {
+    private func crops(_ pixels: MLXArray?, frames: [THW]?) -> [(Int, Int)] {
         guard let pixels = pixels else { return [] }
+        if let frames { return frames.map { ($0.h, $0.w) } }
         let patchSize = visionConfig.patchSize
         let grid = (pixels.dim(1) / patchSize, pixels.dim(2) / patchSize)
         return Array(repeating: grid, count: pixels.dim(0))
@@ -246,14 +286,15 @@ public class SharpAIMinicpmv47: Module, VLMModel {
 
     private func decode(
         tokens: MLXArray, embeddings: MLXArray, cache: [KVCache]?, state: LMOutput.State?,
-        positionIds: MLXArray
+        positionIds: MLXArray, lastTokenOnly: Bool = false
     ) -> LMOutput {
         languageModel(
             tokens,
             inputsEmbeds: embeddings,
             cache: cache?.map { Optional($0) },
             state: state,
-            positionIds: positionIds
+            positionIds: positionIds,
+            lastTokenOnly: lastTokenOnly
         )
     }
 
@@ -262,24 +303,48 @@ public class SharpAIMinicpmv47: Module, VLMModel {
     ) throws -> PrepareResult {
         var tokens = input.text.tokens
         if tokens.ndim == 1 { tokens = tokens.expandedDimensions(axis: 0) }
+        if tokens.dim(0) > 1, input.image != nil || input.video != nil {
+            throw SharpAIMinicpmv47Error.canvasGridMismatch(
+                "multimodal batches larger than one are unsupported")
+        }
+        let ids = tokens.flattened().asArray(Int.self)
+        let base = anchorOffset(cache)
+        if base > 0, state?[Self.ropeDeltaKey] == nil {
+            throw SharpAIMinicpmv47Error.canvasGridMismatch(
+                "warm cache is missing its canvas position delta")
+        }
+        if base > 0, input.image != nil || input.video != nil {
+            throw SharpAIMinicpmv47Error.canvasGridMismatch(
+                "visual input cannot be added to a warm cache")
+        }
         var embeddings = languageModel.model.embedTokens(tokens)
         if let image = input.image {
             embeddings = try mergeFeatures(
-                embeddings, tokens: tokens, pixels: image.pixels, tokenId: config.imageTokenId)
+                embeddings, tokenIds: ids, pixels: image.pixels, frames: image.frames,
+                tokenId: config.imageTokenId)
+        } else {
+            let count = ids.filter { $0 == config.imageTokenId }.count
+            if count > 0 {
+                throw SharpAIMinicpmv47Error.placeholderMismatch(expected: count, actual: 0)
+            }
         }
         if let video = input.video {
             embeddings = try mergeFeatures(
-                embeddings, tokens: tokens, pixels: video.pixels, tokenId: config.videoTokenId)
+                embeddings, tokenIds: ids, pixels: video.pixels, frames: video.frames,
+                tokenId: config.videoTokenId)
+        } else {
+            let count = ids.filter { $0 == config.videoTokenId }.count
+            if count > 0 {
+                throw SharpAIMinicpmv47Error.placeholderMismatch(expected: count, actual: 0)
+            }
         }
 
-        let base = anchorOffset(cache)
         var canvasIds: MLXArray?
         // HF computes canvas positions only on a fresh cache, and keeps the delta for later chunks.
         // A warm cache resumes with the delta saved in `state`, never one left on the model.
         var ropeDelta = base == 0 ? 0 : Self.ropeDelta(state)
         if base == 0 {
             if input.image != nil || input.video != nil {
-                let ids = tokens.flattened().asArray(Int.self)
                 let modalities = ids.map { id -> Int in
                     if id == config.imageTokenId { return 1 }
                     if id == config.videoTokenId { return 2 }
@@ -288,8 +353,8 @@ public class SharpAIMinicpmv47: Module, VLMModel {
                 let result = try canvas.compute(
                     tokenIds: ids,
                     modalities: modalities,
-                    imageGrids: crops(input.image?.pixels),
-                    videoGrids: crops(input.video?.pixels))
+                    imageGrids: crops(input.image?.pixels, frames: input.image?.frames),
+                    videoGrids: crops(input.video?.pixels, frames: input.video?.frames))
                 ropeDelta = result.delta
                 let flat = result.positions.flatMap { $0.map { Int32($0) } }
                 canvasIds = MLXArray(flat).reshaped(3, 1, ids.count)
@@ -315,7 +380,8 @@ public class SharpAIMinicpmv47: Module, VLMModel {
             cache: cache,
             state: nil,
             positionIds: promptPositions(
-                processed ..< totalTokens, base: base, canvasIds: canvasIds, delta: ropeDelta))
+                processed ..< totalTokens, base: base, canvasIds: canvasIds, delta: ropeDelta),
+            lastTokenOnly: true)
         prefill.progress?(totalTokens, totalTokens)
         var nextState = result.state ?? state ?? LMOutput.State()
         nextState[Self.ropeDeltaKey] = MLXArray(Int32(ropeDelta))
@@ -327,15 +393,15 @@ public class SharpAIMinicpmv47: Module, VLMModel {
     ) -> LMOutput {
         var tokens = input.tokens
         if tokens.ndim == 1 { tokens = tokens.expandedDimensions(axis: 0) }
-        let embeddings = languageModel.model.embedTokens(tokens)
         let base = anchorOffset(cache)
-        return decode(
-            tokens: tokens,
-            embeddings: embeddings,
-            cache: cache,
+        return languageModel(
+            tokens,
+            inputsEmbeds: nil,
+            cache: cache?.map { Optional($0) },
             state: state,
             positionIds: linearPositions(
-                start: base, length: embeddings.dim(1), delta: Self.ropeDelta(state)))
+                start: base, length: tokens.dim(-1), delta: Self.ropeDelta(state)),
+            lastTokenOnly: false)
     }
 
     public func callAsFunction(_ inputs: MLXArray, cache: [KVCache]?) -> MLXArray {
@@ -350,6 +416,7 @@ public class SharpAIMinicpmv47: Module, VLMModel {
         let rules: [(from: String, to: String)] = [
             ("model.vision_tower.vit_merger.", "vit_merger."),
             ("model.vision_tower.", "vpm."),
+            ("vision_tower.", "vpm."),
             ("model.merger.", "merger."),
             ("model.language_model.", "language_model.model."),
             ("lm_head.", "language_model.lm_head."),

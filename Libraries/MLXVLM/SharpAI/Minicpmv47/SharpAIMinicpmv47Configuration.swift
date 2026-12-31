@@ -18,7 +18,7 @@ public enum SharpAIMinicpmv47Error: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidPixelShape(let shape):
-            return "minicpmv4_7: pixels must be (slices, H, W, 3), got \(shape)."
+            return "minicpmv4_7: invalid crop pixel shape \(shape)."
         case .invalidImageGrid(let height, let width, let mergeFactor):
             return
                 "minicpmv4_7: patch grid \(height)x\(width) must divide by \(mergeFactor)."

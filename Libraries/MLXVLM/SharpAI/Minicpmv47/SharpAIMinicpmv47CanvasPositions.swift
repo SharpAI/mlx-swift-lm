@@ -230,7 +230,8 @@ struct SharpAIMinicpmv47CanvasPositions {
     /// Splits the sequence into visual groups, each a list of `thumbnail + slices` frames.
     /// Port of `_group_visual_frames`.
     func groupVisualFrames(ids: [Int], modalities: [Int]) -> [Group] {
-        let markers: Set<Int> = [imageStartId, imageEndId, sliceStartId, sliceEndId, newlineId]
+        let frameMarkers: Set<Int> = [imageStartId, imageEndId, sliceStartId, sliceEndId]
+        let gapMarkers = frameMarkers.union([newlineId])
         let seqLen = ids.count
         var groups: [Group] = []
         // The frame that receives the next slice, as (group index, frame index).
@@ -256,7 +257,7 @@ struct SharpAIMinicpmv47CanvasPositions {
                         slices: [], frameEnd: 0)
                     let gapEnd = max(previousEnd, cropStart - 1)
                     let gapIsMarkers = ids[previousEnd ..< gapEnd].allSatisfy {
-                        markers.contains($0)
+                        gapMarkers.contains($0)
                     }
                     if !groups.isEmpty && gapIsMarkers {
                         groups[groups.count - 1].frames.append(frame)
@@ -276,7 +277,7 @@ struct SharpAIMinicpmv47CanvasPositions {
             for frameIndex in groups[groupIndex].frames.indices {
                 let frame = groups[groupIndex].frames[frameIndex]
                 var end = frame.slices.last?.end ?? frame.thumbEnd
-                while end < seqLen, markers.contains(ids[end]) {
+                while end < seqLen, frameMarkers.contains(ids[end]) {
                     end += 1
                 }
                 groups[groupIndex].frames[frameIndex].frameEnd = end
