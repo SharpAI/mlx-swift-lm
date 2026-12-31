@@ -96,6 +96,7 @@ public final class VLMProcessorLoadingRegistry: @unchecked Sendable {
         // SharpAI: SL-51 PR3 models whose processor is built from config.json.
         SharpAIConfigBackedProcessorLoadingResolver(
             processorTypes: SharpAIVLMModelOverlays.configBackedProcessorTypes),
+        SharpAIMinicpmv47ProcessorLoadingResolver(),
     ])
 
     private let lock = NSLock()

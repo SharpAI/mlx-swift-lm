@@ -51,6 +51,7 @@ public enum SharpAIVLMModelOverlays {
         "isaac",
         "kimi_k3",
         "moondream3",
+        "minicpmv4_7",
         "nemotron_parse",
         "NemotronH_Nano_Omni_Reasoning_V3",
         "opencua",
@@ -75,6 +76,7 @@ public enum SharpAIVLMModelOverlays {
         add(SharpAIIsaacOverlay.creators)
         add(SharpAIKimiK3Overlay.creators)
         add(SharpAIMoondream3Overlay.creators)
+        add(SharpAIMinicpmv47Overlay.creators)
         add(SharpAINemotronParseOverlay.creators)
         add(SharpAINemotronhNanoOmniReasoningV3Overlay.creators)
         add(SharpAIOpencuaOverlay.creators)
@@ -94,6 +96,9 @@ public enum SharpAIVLMModelOverlays {
             },
             SharpAIConfigBackedProcessors.moondream3: { data, tokenizer in
                 try SharpAIMoondream3Overlay.makeProcessor(configurationData: data, tokenizer: tokenizer)
+            },
+            SharpAIMinicpmv47Overlay.processorType: { data, tokenizer in
+                try SharpAIMinicpmv47Overlay.makeProcessor(configurationData: data, tokenizer: tokenizer)
             },
             SharpAIConfigBackedProcessors.phi4Siglip: { data, tokenizer in
                 try SharpAIPhi4SiglipOverlay.makeProcessor(configurationData: data, tokenizer: tokenizer)

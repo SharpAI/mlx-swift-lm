@@ -116,6 +116,7 @@ struct SharpAIVLMAirgapLoadTests {
   "text_config": {"hidden_size": 8, "num_hidden_layers": 2, "vocab_size": 32}
 }
 """#),
+        .init(key: "minicpmv4_7", json: SharpAIMinicpmv47Fixtures.tinyJSON),
     ]
 
     /// `vocab_size` at the top level or under `text_config`.

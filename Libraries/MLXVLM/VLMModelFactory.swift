@@ -635,6 +635,12 @@ func resolveProcessorConfiguration(
             configuration.data, modelConfiguration: context.configurationData)
         return VLMProcessorConfiguration(data: graniteData, processorType: processorType)
     }
+    if processorType == SharpAIMinicpmv47Overlay.processorType {
+        let data = try SharpAIMinicpmv47ProcessorLoadingResolver.resolvedConfiguration(
+            directory: modelDirectory, modelConfiguration: context.configurationData,
+            selectedConfiguration: configuration.data, selectedFilename: configuration.filename)
+        return VLMProcessorConfiguration(data: data, processorType: processorType)
+    }
     // SharpAI: SL-51 PR3. Some processors read `config.json`, not the checkpoint's processor file.
     let data = try registry.processorConfigurationData(for: context) ?? configuration.data
     return VLMProcessorConfiguration(data: data, processorType: processorType)
