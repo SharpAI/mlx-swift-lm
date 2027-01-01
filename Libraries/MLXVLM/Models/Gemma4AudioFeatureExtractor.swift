@@ -158,7 +158,10 @@ public class Gemma4AudioFeatureExtractor {
 
         // Frame unfold: window of size (frameLength + 1), step = hopLength
         let frameSizeForUnfold = frameLength + 1
-        let numFrames = (wav.count - frameSizeForUnfold) / hopLength + 1
+        // Integer division truncates toward zero, so a too-short signal (count < frameSizeForUnfold)
+        // would otherwise yield 1 frame and read past the end of `wav`. Guard it explicitly.
+        let numFrames =
+            wav.count >= frameSizeForUnfold ? (wav.count - frameSizeForUnfold) / hopLength + 1 : 0
         if numFrames <= 0 {
             // Too short — return empty
             let emptyFeatures = MLXArray.zeros([1, 0, featureSize])

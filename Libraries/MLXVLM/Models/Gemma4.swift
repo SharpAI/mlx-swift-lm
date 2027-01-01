@@ -2522,7 +2522,7 @@ public struct Gemma4Processor: UserInputProcessor {
         
         print("[Omni Debug] Full decoded prompt: \(tokenizer.decode(tokenIds: promptTokens))")
 
-        if input.images.isEmpty, input.videos.isEmpty {
+        if input.images.isEmpty, input.videos.isEmpty, input.audios.isEmpty {
             // No mask: one unpadded sequence needs none, and a mask stops prompt-cache reuse.
             return LMInput(tokens: MLXArray(promptTokens).expandedDimensions(axis: 0))
         }
@@ -2622,6 +2622,10 @@ public struct Gemma4Processor: UserInputProcessor {
                 melFloor: 1e-3
             )
             let (features, mask) = processor.extract(waveform: samples)
+            guard features.dim(1) > 0 else {
+                throw VLMError.processing(
+                    "Audio input is too short to produce any spectrogram frames (\(samples.count) samples).")
+            }
             print("[Omni Debug] Extracted \(features.shape) features. Mean: \(features.mean().item(Float.self)), Min: \(features.min().item(Float.self)), Max: \(features.max().item(Float.self))")
             
             // Expected audio token count: mirrors the audio tower's two stride-2 conv2d layers,
