@@ -492,6 +492,8 @@ public final class VLMModelFactory: GenericModelFactory {
         mergeGenerationConfigSuppressedTokens(generationConfig, into: model)
 
         var mutableConfiguration = configuration
+        mutableConfiguration.extraEOSTokens.formUnion(
+            vlmDefaultExtraEOSTokens(forModelType: baseConfig.modelType))
         eosTokenIds.formUnion(configuration.eosTokenIds)
         mutableConfiguration.eosTokenIds = eosTokenIds
         mutableConfiguration.stopStrings.formUnion(generationConfig?.stopStrings ?? [])
@@ -593,6 +595,19 @@ public final class VLMModelFactory: GenericModelFactory {
             tokenizer: tokenizer)
     }
 
+}
+
+/// Extra stop tokens a VLM model type needs when its converted checkpoint does not
+/// declare them. SmolVLM and Idefics3 end each turn with `<end_of_utterance>`
+/// (id 49279), but the mlx-community conversions ship no `generation_config.json`
+/// naming it as EOS, so without this the literal marker is generated as text.
+func vlmDefaultExtraEOSTokens(forModelType modelType: String) -> Set<String> {
+    switch modelType {
+    case "idefics3", "smolvlm":
+        return ["<end_of_utterance>"]
+    default:
+        return []
+    }
 }
 
 /// Error wrapper that includes the filename for better error messages.
