@@ -1,6 +1,7 @@
 // Copyright © 2026 Apple Inc.
 
 import Foundation
+import MLX
 import MLXLMCommon
 import MLXVLM
 import Testing
@@ -77,5 +78,40 @@ struct VLMTextOnlyPrepareTests {
         #expect(input.text.mask == nil)
         #expect(input.text.tokens.shape == [1, 4])
         #expect(input.image == nil)
+    }
+
+    @Test("Gemma4Processor keeps audio when there is no image or video")
+    func gemma4AudioOnly() async throws {
+        let configuration = try #require(Self.processors.first { $0.type == "Gemma4Processor" })
+        let processor = try await VLMProcessorTypeRegistry.shared.createModel(
+            configuration: Data(configuration.configuration.utf8),
+            processorType: configuration.type, tokenizer: TemplateTokenizer())
+
+        // One second of 16 kHz silence: 99 mel frames, so 25 audio soft tokens.
+        let samples = MLXArray([Float](repeating: 0, count: 16_000)).materialized()
+        let input = try await processor.prepare(
+            input: UserInput(chat: [.user("hello", audios: [.array(samples)])]))
+
+        let audio = try #require(input.audio)
+        #expect(audio.features.shape == [1, 99, 128])
+        #expect(
+            input.text.tokens.asArray(Int.self)
+                == [256000] + Array(repeating: 258881, count: 25) + [258883, 5, 6, 7, 8])
+    }
+
+    @Test(
+        "Gemma4Processor rejects audio too short to produce a spectrogram frame",
+        arguments: [0, 100])
+    func gemma4TooShortAudioThrows(sampleCount: Int) async throws {
+        let configuration = try #require(Self.processors.first { $0.type == "Gemma4Processor" })
+        let processor = try await VLMProcessorTypeRegistry.shared.createModel(
+            configuration: Data(configuration.configuration.utf8),
+            processorType: configuration.type, tokenizer: TemplateTokenizer())
+
+        let samples = MLXArray([Float](repeating: 0, count: sampleCount)).materialized()
+        await #expect(throws: VLMError.self) {
+            try await processor.prepare(
+                input: UserInput(chat: [.user("hello", audios: [.array(samples)])]))
+        }
     }
 }
