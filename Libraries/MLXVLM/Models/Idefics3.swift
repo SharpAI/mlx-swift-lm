@@ -912,26 +912,24 @@ public struct Idefics3Processor: UserInputProcessor {
         self.tokenizer = tokenizer
     }
 
-    private func prompt(from userInput: UserInput) -> String {
-        switch userInput.prompt {
-        case .text(let text):
-            text
-        case .messages(let messages):
-            messages.last?["content"] as? String ?? ""
-        case .chat(let messages):
-            messages.last?.content ?? ""
-        }
-    }
-
     public func prepare(input: UserInput) throws -> LMInput {
+        let messages = SmolVLM2MessageGenerator().generate(
+            from: input.removingSpecialTokenLabels(using: tokenizer))
+
+        // A raw `.text` prompt (no media) is encoded as-is, with no chat template.
+        if input.images.isEmpty, case .text(let text) = input.prompt {
+            let tokens = tokenizer.encode(text: text)
+            return LMInput(tokens: MLXArray(tokens).expandedDimensions(axis: 0))
+        }
         guard !input.images.isEmpty else {
-            let tokens = tokenizer.encode(text: prompt(from: input))
+            // Text-only chat: template the whole conversation, system and history included.
+            let tokens = try tokenizer.applyChatTemplate(
+                messages: messages, tools: input.tools,
+                additionalContext: input.additionalContext)
             return LMInput(tokens: MLXArray(tokens).expandedDimensions(axis: 0))
         }
         guard input.images.count == 1 else { throw VLMError.singleImageAllowed }
 
-        let messages = SmolVLM2MessageGenerator().generate(
-            from: input.removingSpecialTokenLabels(using: tokenizer))
         var tokens = try tokenizer.applyChatTemplate(
             messages: messages, tools: input.tools, additionalContext: input.additionalContext)
         guard let imageID = tokenizer.singleTokenID(for: "<image>"),
